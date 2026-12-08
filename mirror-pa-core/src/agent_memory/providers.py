@@ -486,7 +486,10 @@ class LLMClient:
                 ensure_ascii=False,
             )
             try:
-                out = self.generate(sys_prompt, user_prompt)["text"]
+                out = self.chat_completion(
+                    [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                    temperature=0.1,
+                )
                 m = re.search(r"\{.*\}", out, flags=re.S)
                 if not m:
                     return rule_based_consolidate_episode(ep, existing, profile)
@@ -499,7 +502,7 @@ class LLMClient:
 
                 results: list[MemoryItem] = []
                 by_id = {it.item_id: it for it in existing}
-                for idx, row in enumerate(rows[:4]):
+                for idx, row in enumerate(rows[:6]):
                     track = str(row.get("track") or profile.default_track)
                     if track not in valid_tracks:
                         track = profile.default_track
@@ -510,6 +513,7 @@ class LLMClient:
                         track = profile.boundary_track
                         cat = "hard_boundary"
 
+                    row_subject = str(row.get("subject") or "user").strip() or "user"
                     content = str(row.get("content") or ep.raw_dialogue).strip()
                     ev_raw = row.get("event_raw")
                     fuzzy = parse_fuzzy_time(str(ev_raw or ep.raw_dialogue), obs)
@@ -523,9 +527,19 @@ class LLMClient:
                         track = profile.process_track
 
                     if conflict_action == "affect_shift":
-                        targets = [by_id[tid] for tid in target_ids if tid in by_id and by_id[tid].status == "active"]
+                        targets = [
+                            by_id[tid] for tid in target_ids
+                            if tid in by_id and by_id[tid].status == "active" and (by_id[tid].metadata or {}) == (ep.metadata or {})
+                        ]
                         if not targets and topic_key:
-                            targets = [old for old in existing if old.status == "active" and old.track == profile.process_track and old.topic_key == topic_key]
+                            targets = [
+                                old for old in existing
+                                if old.status == "active"
+                                and old.track == profile.process_track
+                                and old.subject == row_subject
+                                and (old.metadata or {}) == (ep.metadata or {})
+                                and old.topic_key == topic_key
+                            ]
                         if targets:
                             old = targets[0]
                             if ep.chunk_id not in old.evidence_chunks:
@@ -541,9 +555,18 @@ class LLMClient:
                         cat = "transient_mood"
 
                     if conflict_action == "confirm":
-                        targets = [by_id[tid] for tid in target_ids if tid in by_id and by_id[tid].status == "active"]
+                        targets = [
+                            by_id[tid] for tid in target_ids
+                            if tid in by_id and by_id[tid].status == "active" and (by_id[tid].metadata or {}) == (ep.metadata or {})
+                        ]
                         if not targets and topic_key:
-                            targets = [old for old in existing if old.status == "active" and old.topic_key == topic_key]
+                            targets = [
+                                old for old in existing
+                                if old.status == "active"
+                                and old.subject == row_subject
+                                and (old.metadata or {}) == (ep.metadata or {})
+                                and old.topic_key == topic_key
+                            ]
                         if targets:
                             old = targets[0]
                             if ep.chunk_id not in old.evidence_chunks:
@@ -559,11 +582,16 @@ class LLMClient:
                     if conflict_action in ("correction", "evolution", "disputed"):
                         affected: dict[str, MemoryItem] = {}
                         for tid in target_ids:
-                            if tid in by_id and by_id[tid].status == "active":
+                            if tid in by_id and by_id[tid].status == "active" and (by_id[tid].metadata or {}) == (ep.metadata or {}):
                                 affected[tid] = by_id[tid]
                         if topic_key:
                             for old in existing:
-                                if old.status == "active" and old.topic_key == topic_key:
+                                if (
+                                    old.status == "active"
+                                    and old.subject == row_subject
+                                    and (old.metadata or {}) == (ep.metadata or {})
+                                    and old.topic_key == topic_key
+                                ):
                                     affected[old.item_id] = old
                         for old in affected.values():
                             if conflict_action == "correction":
@@ -583,7 +611,7 @@ class LLMClient:
                             item_id=iid,
                             track=track,
                             category=cat,  # type: ignore[arg-type]
-                            subject=str(row.get("subject") or "user"),
+                            subject=row_subject,
                             content=content,
                             observed_at=obs,
                             event_raw=ev_raw or (fuzzy.raw_expression if fuzzy else None),

@@ -305,6 +305,15 @@ class BenchmarkCache:
             );
             """
         )
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS vault_cache (
+                vault_key TEXT PRIMARY KEY,
+                jsonl_dump TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
         self.conn.commit()
 
     def close(self) -> None:
@@ -342,6 +351,19 @@ class BenchmarkCache:
                 self.conn.execute(
                     "INSERT OR REPLACE INTO qa_cache (cache_key, payload_json, created_at) VALUES (?, ?, ?)",
                     (key, json.dumps(payload, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+                )
+
+    def get_vault(self, key: str) -> Optional[str]:
+        with self.lock:
+            row = self.conn.execute("SELECT jsonl_dump FROM vault_cache WHERE vault_key = ?", (key,)).fetchone()
+            return str(row[0]) if row else None
+
+    def put_vault(self, key: str, jsonl_dump: str) -> None:
+        with self.lock:
+            with self.conn:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO vault_cache (vault_key, jsonl_dump, created_at) VALUES (?, ?, ?)",
+                    (key, jsonl_dump, datetime.now(timezone.utc).isoformat()),
                 )
 
 
@@ -780,7 +802,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         "## 4. Storage & Ingest Telemetry",
         "",
         f"- Ingest wall time (`mirror-pa-core`): **{report['telemetry']['pa_ingest_sec']}s**",
-        f"- Consolidation wall time: **{report['telemetry']['pa_consolidate_sec']}s**",
+        f"- Consolidation wall time: **{report['telemetry']['pa_consolidate_sec']}s** | Active structured items: **{report['telemetry'].get('pa_active_items_total', 0)}**",
         f"- Total SQLite DB size across evaluated spaces: **{report['telemetry']['pa_total_db_mb']} MB**",
         f"- Embedding API batches / cache hits: **{report['telemetry']['emb_api_calls']} / {report['telemetry']['emb_cache_hits']}**",
         "",
@@ -848,6 +870,7 @@ def run_locomo_benchmark(
     pa_ingest_sec = 0.0
     pa_cons_sec = 0.0
     pa_total_db_mb = 0.0
+    pa_active_items_total = 0
     qa_cache_hits = 0
     qa_errors = 0
     turns_total = 0
@@ -875,23 +898,40 @@ def run_locomo_benchmark(
                     cached_emb.embed_batch([t.formatted for t in conv.turns], text_type="document")
                     cached_emb.embed_batch([qa.question for qa in qas], text_type="query")
 
-                t0 = time.perf_counter()
-                for t in conv.turns:
-                    sp.observe(
-                        t.formatted,
-                        role="user",
-                        session_id=f"s{t.session_idx}",
-                        now=t.timestamp,
-                        chunk_id=t.dia_id,
-                    )
-                pa_ingest_sec += time.perf_counter() - t0
+                vault_cache_key = f"vault|{conv.sample_id}|cons={consolidate}|llm={llm_model if consolidate == 'online' else 'none'}|turns={len(conv.turns)}"
+                cached_jsonl = cache.get_vault(vault_cache_key) if consolidate in ("offline", "online") else None
+                if cached_jsonl is not None:
+                    t0 = time.perf_counter()
+                    sp.import_jsonl(cached_jsonl)
+                    pa_ingest_sec += time.perf_counter() - t0
+                    _log(f"[LoCoMo] Restored cached consolidated vault for {conv.sample_id} ({sp.status(now=conv.eval_now)['active_items']} active items)")
+                else:
+                    t0 = time.perf_counter()
+                    for t in conv.turns:
+                        sp.observe(
+                            t.formatted,
+                            role="user",
+                            session_id=f"s{t.session_idx}",
+                            now=t.timestamp,
+                            chunk_id=t.dia_id,
+                        )
+                    pa_ingest_sec += time.perf_counter() - t0
 
-                if consolidate in ("offline", "online"):
-                    tc = time.perf_counter()
-                    sp.consolidate(now=conv.eval_now)
-                    pa_cons_sec += time.perf_counter() - tc
+                    if consolidate in ("offline", "online"):
+                        _log(f"[LoCoMo] Consolidating {conv.sample_id} ({consolidate}, {len(conv.turns)} turns)...")
+                        tc = time.perf_counter()
+                        cons_res = sp.consolidate(now=conv.eval_now)
+                        dt_c = time.perf_counter() - tc
+                        pa_cons_sec += dt_c
+                        cache.put_vault(vault_cache_key, sp.export_jsonl())
+                        _log(
+                            f"[LoCoMo] Consolidated {conv.sample_id} in {dt_c:.1f}s "
+                            f"(batches={cons_res['batches_processed']}, active_items={sp.status(now=conv.eval_now)['active_items']})"
+                        )
 
-                pa_total_db_mb += sp.status(now=conv.eval_now)["sqlite_db_mb"]
+                sp_st = sp.status(now=conv.eval_now)
+                pa_total_db_mb += sp_st["sqlite_db_mb"]
+                pa_active_items_total += sp_st["active_items"]
 
                 # Pure-RAG baseline over identical turns
                 rag = PureRAGBaseline(tmp_work / f"rag_{conv.sample_id}.db", embedder=cached_emb)
@@ -1038,6 +1078,7 @@ def run_locomo_benchmark(
             "pa_ingest_sec": round(pa_ingest_sec, 2),
             "pa_consolidate_sec": round(pa_cons_sec, 2),
             "pa_total_db_mb": round(pa_total_db_mb, 3),
+            "pa_active_items_total": pa_active_items_total,
             "emb_api_calls": cached_emb.api_calls if cached_emb else 0,
             "emb_cache_hits": cached_emb.cache_hits if cached_emb else 0,
             "qa_cache_hits": qa_cache_hits,
