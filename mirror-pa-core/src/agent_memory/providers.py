@@ -629,21 +629,36 @@ class LLMClient:
 
         return _expand
 
-    def _call_openai(self, system_prompt: str, user_prompt: str, history: list[dict]) -> str:
+    def chat_completion(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> str:
+        """Standard OpenAI-compatible chat completion helper (also supports custom_callable)."""
+        if self.custom_callable is not None:
+            sys_parts = [m["content"] for m in messages if m.get("role") == "system" and m.get("content")]
+            non_sys = [m for m in messages if m.get("role") != "system" and m.get("content")]
+            user_prompt = non_sys[-1]["content"] if non_sys else ""
+            history = non_sys[:-1]
+            return self.custom_callable("\n".join(sys_parts), user_prompt, history)
+
         if not self.config.api_key.strip():
             raise RuntimeError("LLM API Key is not configured.")
-        url = self.config.base_url.rstrip("/") + "/chat/completions"
-        messages = [{"role": "system", "content": system_prompt}]
-        for turn in history[-8:]:
-            if turn.get("role") in ("user", "assistant") and turn.get("content"):
-                messages.append({"role": turn["role"], "content": turn["content"]})
-        messages.append({"role": "user", "content": user_prompt})
-        payload = json.dumps(
-            {"model": self.config.model, "messages": messages, "temperature": self.config.temperature},
-            ensure_ascii=False,
-        ).encode("utf-8")
+        base = self.config.base_url.rstrip("/")
+        url = base if base.endswith("/chat/completions") else (base + "/chat/completions")
+        body_dict: dict = {
+            "model": self.config.model,
+            "messages": messages,
+            "temperature": self.config.temperature if temperature is None else float(temperature),
+        }
+        if max_tokens is not None:
+            body_dict["max_tokens"] = int(max_tokens)
+        payload = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
+
         last_err: Optional[Exception] = None
-        for _ in range(2):
+        for attempt in range(2):
             req = urllib.request.Request(
                 url,
                 data=payload,
@@ -666,8 +681,20 @@ class LLMClient:
                     return text
                 last_err = RuntimeError("Empty content returned by LLM")
             except urllib.error.HTTPError as e:
-                last_err = RuntimeError(f"LLM HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:300]}")
+                err_body = e.read().decode("utf-8", errors="ignore")[:300]
+                last_err = RuntimeError(f"LLM HTTP {e.code}: {err_body}")
+                if e.code in (429, 500, 502, 503, 504) and attempt == 0:
+                    time.sleep(1.5)
+                    continue
                 break
             except Exception as exc:
                 last_err = exc
         raise last_err or RuntimeError("LLM call failed")
+
+    def _call_openai(self, system_prompt: str, user_prompt: str, history: list[dict]) -> str:
+        messages = [{"role": "system", "content": system_prompt}]
+        for turn in history[-8:]:
+            if turn.get("role") in ("user", "assistant") and turn.get("content"):
+                messages.append({"role": turn["role"], "content": turn["content"]})
+        messages.append({"role": "user", "content": user_prompt})
+        return self.chat_completion(messages)

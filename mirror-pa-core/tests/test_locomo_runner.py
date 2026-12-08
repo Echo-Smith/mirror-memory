@@ -85,48 +85,40 @@ class TestLoCoMoRunner(unittest.TestCase):
         self.assertTrue(Path(rep["_paths"]["markdown"]).is_file())
 
     def test_concurrent_full_mode_with_batched_embedding_and_cache_reuse(self) -> None:
-        from agent_memory.providers import EmbeddingConfig, LLMConfig
+        from agent_memory.providers import EmbeddingClient, EmbeddingConfig, LLMClient, LLMConfig
 
-        class FakeEmbeddingClient:
-            def __init__(self) -> None:
-                self.config = EmbeddingConfig(enabled=True, api_key="mock", model="fake-emb", dimensions=4)
-                self.batch_calls = 0
+        batch_calls = [0]
 
-            def is_active(self) -> bool:
-                return True
+        def fake_embed_fn(texts: list[str], text_type: str) -> list[list[float]]:
+            batch_calls[0] += 1
+            out = []
+            for t in texts:
+                low = t.lower()
+                if "lgbtq" in low or "support" in low:
+                    out.append([1.0, 0.0, 0.0, 0.0])
+                elif "adoption" in low or "research" in low:
+                    out.append([0.0, 1.0, 0.0, 0.0])
+                else:
+                    out.append([0.0, 0.0, 1.0, 0.0])
+            return out
 
-            def signature(self) -> str:
-                return "fake-emb-4d"
+        def fake_llm_fn(system_prompt: str, user_prompt: str, history: list[dict]) -> str:
+            if "JSON verdict:" in user_prompt:
+                return '{"verdict": "CORRECT", "reason": "matched"}'
+            if "car" in user_prompt.lower():
+                return "Not mentioned."
+            if "lgbtq" in user_prompt.lower():
+                return "7 May 2023"
+            return "adoption agencies"
 
-            def embed_batch(self, texts: list[str], *, text_type: str = "document") -> list[list[float]]:
-                self.batch_calls += 1
-                out = []
-                for t in texts:
-                    low = t.lower()
-                    if "lgbtq" in low or "support" in low:
-                        out.append([1.0, 0.0, 0.0, 0.0])
-                    elif "adoption" in low or "research" in low:
-                        out.append([0.0, 1.0, 0.0, 0.0])
-                    else:
-                        out.append([0.0, 0.0, 1.0, 0.0])
-                return out
-
-        class FakeLLMClient:
-            def __init__(self) -> None:
-                self.config = LLMConfig(mode="openai", base_url="mock://local", api_key="mock", model="fake-llm")
-
-            def resolved_mode(self) -> str:
-                return "openai"
-
-            def chat_completion(self, messages: list[dict[str, str]], **kwargs: object) -> str:
-                prompt = messages[-1]["content"]
-                if "JSON verdict:" in prompt:
-                    return '{"verdict": "CORRECT", "reason": "matched"}'
-                if "car" in prompt.lower():
-                    return "Not mentioned."
-                if "lgbtq" in prompt.lower():
-                    return "7 May 2023"
-                return "adoption agencies"
+        fake_emb = EmbeddingClient(
+            EmbeddingConfig(enabled=True, api_key="mock", model="fake-emb", dimensions=4),
+            custom_embedder=fake_embed_fn,
+        )
+        fake_llm = LLMClient(
+            LLMConfig(mode="openai", base_url="mock://local", api_key="mock", model="fake-llm"),
+            custom_callable=fake_llm_fn,
+        )
 
         mini = [
             {
@@ -149,8 +141,6 @@ class TestLoCoMoRunner(unittest.TestCase):
         data_p.write_text(json.dumps(mini), encoding="utf-8")
         cache_p = self.tmp / "full_cache.db"
 
-        fake_emb = FakeEmbeddingClient()
-        fake_llm = FakeLLMClient()
         rep1 = run_locomo_benchmark(
             data_path=data_p,
             cache_path=cache_p,
@@ -160,13 +150,13 @@ class TestLoCoMoRunner(unittest.TestCase):
             workers=4,
             progress=False,
             tag="full_run1",
-            llm_client_override=fake_llm,  # type: ignore[arg-type]
-            embedding_client_override=fake_emb,  # type: ignore[arg-type]
+            llm_client_override=fake_llm,
+            embedding_client_override=fake_emb,
         )
         self.assertEqual(rep1["systems"]["mirror_pa_core"]["overall_non_adv"]["judge_acc"], 1.0)
         self.assertEqual(rep1["systems"]["mirror_pa_core"]["by_category"]["adversarial"]["judge_acc"], 1.0)
         # 2 batched calls total (1 doc batch + 1 query batch) instead of per-turn/per-query calls!
-        self.assertEqual(fake_emb.batch_calls, 2)
+        self.assertEqual(batch_calls[0], 2)
 
         # Second run hits 100% disk cache -> 0 new embedding API calls & 100% QA cache hits!
         rep2 = run_locomo_benchmark(
@@ -178,10 +168,10 @@ class TestLoCoMoRunner(unittest.TestCase):
             workers=4,
             progress=False,
             tag="full_run2",
-            llm_client_override=fake_llm,  # type: ignore[arg-type]
-            embedding_client_override=fake_emb,  # type: ignore[arg-type]
+            llm_client_override=fake_llm,
+            embedding_client_override=fake_emb,
         )
-        self.assertEqual(fake_emb.batch_calls, 2)
+        self.assertEqual(batch_calls[0], 2)
         self.assertEqual(rep2["telemetry"]["qa_cache_hits"], 6)
 
 
