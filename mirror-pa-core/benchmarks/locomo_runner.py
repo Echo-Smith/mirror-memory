@@ -547,7 +547,7 @@ def answer_and_judge(
         {"role": "system", "content": QA_SYSTEM_PROMPT},
         {"role": "user", "content": f"Memory Context:\n{context}\n\nQuestion: {qa.question}\nAnswer:"},
     ]
-    prediction = call_llm_with_retry(llm, ans_msgs, max_tokens=160).strip()
+    prediction = call_llm_with_retry(llm, ans_msgs, max_tokens=1024).strip()
 
     if qa.category == 5:
         abstained = is_abstention(prediction)
@@ -570,7 +570,7 @@ def answer_and_judge(
                 ),
             },
         ]
-        raw_j = call_llm_with_retry(llm, judge_msgs, max_tokens=120).strip()
+        raw_j = call_llm_with_retry(llm, judge_msgs, max_tokens=512).strip()
         verdict = "WRONG"
         reason = raw_j[:120]
         m = re.search(r"\{.*\}", raw_j, re.S)
@@ -849,6 +849,7 @@ def run_locomo_benchmark(
     pa_cons_sec = 0.0
     pa_total_db_mb = 0.0
     qa_cache_hits = 0
+    qa_errors = 0
     turns_total = 0
 
     def _log(msg: str) -> None:
@@ -957,36 +958,48 @@ def run_locomo_benchmark(
                 t_llm_start = time.perf_counter()
                 _log(f"[LoCoMo] Starting QA + Judge phase: {total_jobs} jobs across {workers} workers...")
 
-                def _exec_job(job: tuple[str, dict[str, Any], str, LoCoMoQA, str]) -> tuple[dict[str, Any], dict[str, Any], bool]:
+                def _exec_job(job: tuple[str, dict[str, Any], str, LoCoMoQA, str]) -> tuple[dict[str, Any], dict[str, Any], bool, Optional[str]]:
                     sys_name, rec, sid, qa_obj, ctx = job
-                    qa_out, hit = answer_and_judge(
-                        llm_client,
-                        cache,
-                        run_sig=run_sig,
-                        system_name=sys_name,
-                        sample_id=sid,
-                        qa=qa_obj,
-                        context=ctx,
-                    )
-                    return rec, qa_out, hit
+                    try:
+                        qa_out, hit = answer_and_judge(
+                            llm_client,
+                            cache,
+                            run_sig=run_sig,
+                            system_name=sys_name,
+                            sample_id=sid,
+                            qa=qa_obj,
+                            context=ctx,
+                        )
+                        return rec, qa_out, hit, None
+                    except Exception as exc:
+                        return rec, {
+                            "prediction": "",
+                            "token_f1": 0.0,
+                            "exact_match": 0.0,
+                            "judge_verdict": "ERROR",
+                            "judge_correct": 0.0,
+                            "judge_reason": f"API_ERROR: {str(exc)[:140]}",
+                        }, False, str(exc)
 
                 step_report = max(1, min(50, total_jobs // 10 or 1))
                 with ThreadPoolExecutor(max_workers=workers) as pool:
                     futs = [pool.submit(_exec_job, j) for j in llm_jobs]
                     for fut in as_completed(futs):
-                        rec, qa_out, hit = fut.result()
+                        rec, qa_out, hit, err = fut.result()
                         rec.update(qa_out)
-                        rec["failure_bucket"] = classify_failure(rec, mode)
+                        rec["failure_bucket"] = "api_error" if err else classify_failure(rec, mode)
                         done_jobs += 1
                         if hit:
                             qa_cache_hits += 1
+                        if err:
+                            qa_errors += 1
                         if done_jobs % step_report == 0 or done_jobs == total_jobs:
                             elapsed = time.perf_counter() - t_llm_start
                             rate = done_jobs / max(elapsed, 1e-6)
                             eta = (total_jobs - done_jobs) / max(rate, 1e-6)
                             _log(
                                 f"[LoCoMo] QA+Judge {done_jobs}/{total_jobs} ({100.0 * done_jobs / total_jobs:.1f}%) "
-                                f"| elapsed {elapsed:.1f}s | ETA {eta:.0f}s | cache_hits={qa_cache_hits}"
+                                f"| elapsed {elapsed:.1f}s | ETA {eta:.0f}s | cache_hits={qa_cache_hits} | errors={qa_errors}"
                             )
         finally:
             hub.close()
@@ -1028,6 +1041,7 @@ def run_locomo_benchmark(
             "emb_api_calls": cached_emb.api_calls if cached_emb else 0,
             "emb_cache_hits": cached_emb.cache_hits if cached_emb else 0,
             "qa_cache_hits": qa_cache_hits,
+            "qa_errors": qa_errors,
             "workers": workers,
         },
         "systems": {
