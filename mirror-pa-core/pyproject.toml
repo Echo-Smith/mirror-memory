@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-memory-core"
+version = "0.1.0"
+description = "Universal, zero-dependency, temporal-first & policy-gated memory component for AI agents (Python SDK, HTTP /v1 API, MCP Server, optional Studio debugger)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+agent-memory = "agent_memory.cli:main"
+agent-memory-mcp = "agent_memory.mcp_server:main"
+agent-memory-api = "agent_memory.http_api:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+agent_memory = ["static/*.html"]

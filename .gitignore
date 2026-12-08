@@ -5,5 +5,11 @@ __pycache__/
 dist/
 build/
 *.db
+*.db-wal
+*.db-shm
 .ruff_cache/
 .mimosa/
+.DS_Store
+.providers.json
+memory_data/
+studio_vault/

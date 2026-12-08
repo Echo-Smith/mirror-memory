@@ -8,13 +8,22 @@ name: dual-db
 on:
   push:
     branches: [main, "feat/m2-postgres", "feat/m3-purpose", "feat/m4-deletion-replay"]
+    paths:
+      - "mirror-原型/**"
+      - ".github/workflows/dual-db.yml"
   pull_request:
+    paths:
+      - "mirror-原型/**"
+      - ".github/workflows/dual-db.yml"
   workflow_dispatch:
 
 jobs:
   suite:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: mirror-原型
     strategy:
       fail-fast: false
       matrix:

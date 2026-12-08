@@ -15,6 +15,9 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mirror-原型
     steps:
       - uses: actions/checkout@v4
 

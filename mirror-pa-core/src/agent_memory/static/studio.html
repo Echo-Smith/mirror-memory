@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>agent-memory-core · 通用记忆组件调试台</title>
+<style>
+:root {
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --text: #1d1d1f;
+  --text-2: #6e6e73;
+  --text-3: #86868b;
+  --accent: #0071e3;
+  --hairline: rgba(0,0,0,0.08);
+  --green: #0f7b6c;
+  --amber: #d9730d;
+  --red: #e03e3e;
+  --purple: #6940a5;
+  --r-panel: 20px;
+  --r-pill: 999px;
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--font); background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+.topbar {
+  position: sticky; top: 0; z-index: 40;
+  background: rgba(255,255,255,0.82); backdrop-filter: blur(20px) saturate(180%);
+  border-bottom: 1px solid var(--hairline); padding: 10px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+.mark { width: 28px; height: 28px; border-radius: 8px; background: var(--text); color: #fff; display: grid; place-items: center; font-size: 12px; }
+.controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+select, input, textarea { font-family: var(--font); font-size: 13px; color: var(--text); }
+.pill {
+  height: 32px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--hairline);
+  background: var(--surface); cursor: pointer; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px;
+}
+.pill--primary { background: var(--accent); color: #fff; border-color: transparent; }
+.pill--danger { color: var(--red); border-color: rgba(224,62,62,0.35); }
+.main {
+  flex: 1; display: grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.2fr);
+  gap: 16px; padding: 16px 20px; max-width: 1440px; width: 100%; margin: 0 auto;
+}
+.panel {
+  background: var(--surface); border-radius: var(--r-panel); border: 1px solid var(--hairline);
+  display: flex; flex-direction: column; overflow: hidden; min-height: 76vh;
+}
+.panel-head {
+  padding: 14px 18px; border-bottom: 1px solid var(--hairline);
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.panel-title { font-size: 14.5px; font-weight: 700; }
+.panel-sub { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.chat-list { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.bubble { max-width: 86%; padding: 10px 14px; border-radius: 16px; font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; }
+.user { align-self: flex-end; background: var(--text); color: #fff; }
+.assistant { align-self: flex-start; background: var(--bg); color: var(--text); }
+.composer { padding: 12px 14px; border-top: 1px solid var(--hairline); display: flex; gap: 8px; }
+.composer textarea {
+  flex: 1; resize: none; border: 1px solid var(--hairline); border-radius: 14px;
+  padding: 9px 12px; background: var(--bg); min-height: 42px; outline: none;
+}
+.seg { display: inline-flex; background: var(--bg); padding: 3px; border-radius: var(--r-pill); gap: 2px; }
+.seg button { border: none; background: transparent; padding: 5px 12px; border-radius: var(--r-pill); font-size: 12.5px; cursor: pointer; color: var(--text-2); }
+.seg button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--hairline); }
+.stat { padding: 10px 14px; }
+.stat + .stat { border-left: 1px solid var(--hairline); }
+.stat-k { font-size: 11px; color: var(--text-3); }
+.stat-v { font-size: 16px; font-weight: 700; margin-top: 2px; }
+.body { flex: 1; overflow-y: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 12px; }
+.card { padding: 12px 14px; border-radius: 14px; background: var(--bg); display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.tag { display: inline-block; padding: 2px 8px; border-radius: var(--r-pill); font-size: 11px; background: rgba(0,0,0,0.06); color: var(--text-2); }
+.tag--blue { background: rgba(0,113,227,0.12); color: var(--accent); }
+.tag--green { background: rgba(15,123,108,0.12); color: var(--green); }
+.tag--purple { background: rgba(105,64,165,0.12); color: var(--purple); }
+.tag--red { background: rgba(224,62,62,0.12); color: var(--red); }
+pre { background: rgba(0,0,0,0.04); padding: 10px 12px; border-radius: 12px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+.md-editor { width: 100%; min-height: 360px; border: 1px solid var(--hairline); border-radius: 12px; padding: 12px; font-family: var(--mono); font-size: 12.5px; line-height: 1.7; }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: none; z-index: 80; }
+.scrim.open { display: block; }
+.modal {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 90;
+  width: min(520px, calc(100vw - 32px)); max-height: 86vh; overflow-y: auto;
+  background: var(--surface); border-radius: var(--r-panel); padding: 18px; display: none; flex-direction: column; gap: 10px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+}
+.modal.open { display: flex; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 12px; color: var(--text-2); }
+.field input, .field select { height: 36px; border: 1px solid var(--hairline); border-radius: 10px; padding: 0 10px; }
+@media (max-width: 900px) { .main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">AM</span>
+    <span>agent-memory-core · 通用记忆组件调试台</span>
+  </div>
+  <div class="controls">
+    <select id="ns-select" class="pill" title="切换命名空间"></select>
+    <button id="ns-new-btn" class="pill" type="button">+ 新命名空间</button>
+    <select id="profile-select" class="pill" title="切换场景预设">
+      <option value="general">Profile: general（通用助手）</option>
+      <option value="companion">Profile: companion（个人陪伴）</option>
+      <option value="coding">Profile: coding（代码工程）</option>
+    </select>
+    <button id="privacy-btn" class="pill" type="button">隐私模式：关</button>
+    <button id="sleep-btn" class="pill" type="button">睡眠巩固</button>
+    <button id="export-btn" class="pill" type="button">导出 JSONL</button>
+    <button id="cfg-btn" class="pill pill--primary" type="button">模型与向量配置</button>
+  </div>
+</header>
+
+<main class="main">
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title">交互测试流（/v1/memory/chat）</div>
+        <div class="panel-sub" id="space-meta">命名空间加载中…</div>
+      </div>
+    </div>
+    <div class="chat-list" id="chat-list"></div>
+    <form class="composer" id="chat-form">
+      <textarea id="chat-input" rows="1" placeholder="输入对话以测试当前 namespace 与 profile 的实时召回与门控…"></textarea>
+      <button class="pill pill--primary" type="submit" style="height:42px;padding:0 16px;">发送</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <div class="seg" id="tabs">
+        <button data-tab="items" class="active">记忆条目</button>
+        <button data-tab="notes">可读笔记 (Markdown)</button>
+        <button data-tab="recall">召回 &amp; 门控探针</button>
+      </div>
+      <span class="tag tag--blue" id="pending-badge">待巩固 0</span>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="body" id="right-body"></div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<div class="modal" id="cfg-modal">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <strong>提供方配置（任意 OpenAI 兼容 LLM + DashScope/OpenAI 向量）</strong>
+    <button id="cfg-close" class="pill" type="button">关闭</button>
+  </div>
+  <div class="field"><label>LLM 模式</label><select id="l-mode"><option value="auto">auto</option><option value="openai">openai</option><option value="offline">offline</option></select></div>
+  <div class="field"><label>LLM Base URL</label><input id="l-url" placeholder="https://opencode.ai/zen/v1"></div>
+  <div class="field"><label>LLM Model</label><input id="l-model" placeholder="gpt-4o-mini"></div>
+  <div class="field"><label>LLM API Key（留空保持不变）</label><input id="l-key" type="password"></div>
+  <hr style="border:none;border-top:1px solid var(--hairline);">
+  <div class="field"><label>Embedding Base URL（自动适配 DashScope 原生 / OpenAI 兼容）</label><input id="e-url" placeholder="https://dashscope.aliyuncs.com/api/v1"></div>
+  <div class="field"><label>Embedding Model</label><input id="e-model" placeholder="text-embedding-v4"></div>
+  <div class="field"><label>Embedding Dimensions</label><input id="e-dims" type="number" value="1024"></div>
+  <div class="field"><label>Embedding API Key（留空保持不变）</label><input id="e-key" type="password"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button id="cfg-save" class="pill pill--primary" type="button">保存配置</button>
+    <button id="cfg-test" class="pill" type="button">测试连通性</button>
+    <button id="cfg-reindex" class="pill" type="button">重建当前空间向量</button>
+  </div>
+  <pre id="cfg-out" style="display:none;"></pre>
+</div>
+
+<script>
+(() => {
+  let NS = 'default';
+  let TAB = 'items';
+  let PRIVACY = false;
+  let STATUS = null;
+  let ITEMS = [];
+  let NOTES = {};
+  let ACTIVE_TRACK = '';
+  let LAST_RECALL = null;
+  let CHAT = [];
+
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  async function api(path, body) {
+    const opts = body !== undefined
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { method: 'GET' };
+    const r = await fetch(path, opts);
+    const data = await r.json();
+    if (!r.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + r.status));
+    return data;
+  }
+
+  async function refresh() {
+    const nsRes = await api('/v1/namespaces');
+    const sel = document.getElementById('ns-select');
+    sel.innerHTML = nsRes.namespaces.map(n => `<option value="${esc(n.namespace)}" ${n.namespace===NS?'selected':''}>ns: ${esc(n.namespace)} (${esc(n.profile)})</option>`).join('');
+
+    const stRes = await api('/v1/memory/status', { namespace: NS });
+    STATUS = stRes.status;
+    CHAT = stRes.chat || [];
+    document.getElementById('profile-select').value = STATUS.profile;
+    document.getElementById('space-meta').textContent = `namespace=${STATUS.namespace} · profile=${STATUS.profile} · DB=${STATUS.sqlite_db_mb} MB`;
+    document.getElementById('pending-badge').textContent = `待巩固 ${STATUS.unconsolidated_user}`;
+
+    const itRes = await api('/v1/memory/items', { namespace: NS });
+    ITEMS = itRes.items || [];
+    const ntRes = await api('/v1/memory/notes', { namespace: NS, action: 'list' });
+    NOTES = ntRes.notes || {};
+    if (!ACTIVE_TRACK || !NOTES[ACTIVE_TRACK]) ACTIVE_TRACK = Object.keys(NOTES)[0] || '';
+
+    document.getElementById('stats').innerHTML = `
+      <div class="stat"><div class="stat-k">原文片段</div><div class="stat-v">${STATUS.episodes_total}</div></div>
+      <div class="stat"><div class="stat-k">活跃记忆</div><div class="stat-v" style="color:var(--accent)">${STATUS.active_items}</div></div>
+      <div class="stat"><div class="stat-k">硬约束/禁区</div><div class="stat-v" style="color:var(--red)">${STATUS.boundaries}</div></div>
+      <div class="stat"><div class="stat-k">向量已索引</div><div class="stat-v">${STATUS.embedding.episodes_indexed}/${STATUS.embedding.episodes_total}</div></div>
+    `;
+    renderChat();
+    renderRight();
+  }
+
+  function renderChat() {
+    const el = document.getElementById('chat-list');
+    el.innerHTML = CHAT.length ? CHAT.map(m => `<div class="bubble ${m.role}">${esc(m.content)}</div>`).join('') :
+      `<div style="color:var(--text-3);font-size:13px;padding:24px;text-align:center;">当前命名空间暂无调试对话，输入一句测试实时召回与门控。</div>`;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function renderRight() {
+    const body = document.getElementById('right-body');
+    if (TAB === 'items') {
+      body.innerHTML = ITEMS.length ? ITEMS.map(it => `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div><span class="tag tag--blue">${esc(it.track)}</span> <span class="tag">${esc(it.status)}</span> <span class="tag">heat=${it.heat_score}</span></div>
+            <button class="pill pill--danger" data-forget-item="${esc(it.item_id)}" style="height:24px;font-size:11px;">遗忘</button>
+          </div>
+          <div>${esc(it.content)}</div>
+          <div style="font-size:11.5px;color:var(--text-2);">${esc(it.relative_time)}</div>
+        </div>
+      `).join('') : '<div style="color:var(--text-3);font-size:13px;">暂无结构化记忆条目，先发几句话并点击「睡眠巩固」。</div>';
+      body.querySelectorAll('[data-forget-item]').forEach(b => b.addEventListener('click', async () => {
+        await api('/v1/memory/forget', { namespace: NS, item_id: b.dataset.forgetItem });
+        await refresh();
+      }));
+    } else if (TAB === 'notes') {
+      const keys = Object.keys(NOTES);
+      const cur = NOTES[ACTIVE_TRACK] || { file: '', content: '' };
+      body.innerHTML = `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          ${keys.map(k => `<button class="pill ${k===ACTIVE_TRACK?'pill--primary':''}" data-tk="${esc(k)}">${esc(NOTES[k].file)}</button>`).join('')}
+          <button id="save-note-btn" class="pill" style="margin-left:auto;">保存修改</button>
+        </div>
+        <textarea class="md-editor" id="note-editor">${esc(cur.content)}</textarea>
+      `;
+      body.querySelectorAll('[data-tk]').forEach(b => b.addEventListener('click', () => { ACTIVE_TRACK = b.dataset.tk; renderRight(); }));
+      document.getElementById('save-note-btn').addEventListener('click', async () => {
+        await api('/v1/memory/notes', { namespace: NS, action: 'write', track: ACTIVE_TRACK, content: document.getElementById('note-editor').value });
+        await refresh();
+      });
+    } else {
+      const rec = LAST_RECALL;
+      body.innerHTML = `
+        <div style="display:flex;gap:8px;">
+          <input id="probe-q" style="flex:1;height:36px;border:1px solid var(--hairline);border-radius:10px;padding:0 10px;" placeholder="输入任意测试查询（纯只读探针，不落盘）…">
+          <button id="probe-go" class="pill pill--primary" style="height:36px;">测试召回</button>
+        </div>
+        ${rec ? `
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <span class="tag tag--green">原文 ${rec.raw_excerpts.length}</span>
+            <span class="tag tag--blue">放行 ${rec.surface.length}</span>
+            <span class="tag tag--purple">静默避雷 ${rec.silent_grounding.length}</span>
+            <span class="tag">抑制 ${rec.suppressed.length}</span>
+          </div>
+          <pre>${esc(rec.rendered_context)}</pre>
+        ` : '<div style="color:var(--text-3);font-size:13px;">点击「测试召回」或发送一句对话即可检查双通道与五重门控。</div>'}
+      `;
+      document.getElementById('probe-go').addEventListener('click', async () => {
+        const q = document.getElementById('probe-q').value.trim();
+        if (!q) return;
+        const r = await api('/v1/memory/recall', { namespace: NS, query: q });
+        LAST_RECALL = r.recall;
+        renderRight();
+      });
+    }
+  }
+
+  document.getElementById('tabs').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    document.querySelectorAll('#tabs button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); TAB = b.dataset.tab; renderRight();
+  });
+  document.getElementById('ns-select').addEventListener('change', e => { NS = e.target.value; ACTIVE_TRACK = ''; LAST_RECALL = null; refresh(); });
+  document.getElementById('ns-new-btn').addEventListener('click', async () => {
+    const name = prompt('输入新命名空间名称（如 user_alice / project_api）：');
+    if (!name || !name.trim()) return;
+    await api('/v1/namespaces', { namespace: name.trim(), profile: document.getElementById('profile-select').value });
+    NS = name.trim(); ACTIVE_TRACK = ''; LAST_RECALL = null; await refresh();
+  });
+  document.getElementById('profile-select').addEventListener('change', async e => {
+    await api('/v1/namespaces', { namespace: NS, profile: e.target.value });
+    ACTIVE_TRACK = ''; await refresh();
+  });
+  document.getElementById('privacy-btn').addEventListener('click', () => {
+    PRIVACY = !PRIVACY;
+    const b = document.getElementById('privacy-btn');
+    b.textContent = PRIVACY ? '隐私模式：开（零落盘）' : '隐私模式：关';
+    b.classList.toggle('pill--danger', PRIVACY);
+  });
+  document.getElementById('sleep-btn').addEventListener('click', async () => {
+    await api('/v1/memory/consolidate', { namespace: NS });
+    await refresh();
+  });
+  document.getElementById('export-btn').addEventListener('click', async () => {
+    const r = await api('/v1/memory/export', { namespace: NS });
+    const blob = new Blob([r.jsonl], { type: 'application/x-ndjson' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${NS}_memory.jsonl`; a.click();
+  });
+  document.getElementById('chat-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const inp = document.getElementById('chat-input');
+    const msg = inp.value.trim(); if (!msg) return;
+    inp.value = '';
+    const r = await api('/v1/memory/chat', { namespace: NS, message: msg, privacy_mode: PRIVACY });
+    LAST_RECALL = r.recall;
+    if (PRIVACY) CHAT.push(r.user, r.assistant);
+    await refresh();
+  });
+
+  // Config modal
+  const scrim = document.getElementById('scrim'), modal = document.getElementById('cfg-modal');
+  async function openCfg() {
+    const p = await api('/v1/providers');
+    document.getElementById('l-mode').value = p.llm.config.mode;
+    document.getElementById('l-url').value = p.llm.config.base_url;
+    document.getElementById('l-model').value = p.llm.config.model;
+    document.getElementById('l-key').value = '';
+    document.getElementById('e-url').value = p.embedding.config.base_url;
+    document.getElementById('e-model').value = p.embedding.config.model;
+    document.getElementById('e-dims').value = p.embedding.config.dimensions;
+    document.getElementById('e-key').value = '';
+    document.getElementById('cfg-out').style.display = 'none';
+    scrim.classList.add('open'); modal.classList.add('open');
+  }
+  function closeCfg() { scrim.classList.remove('open'); modal.classList.remove('open'); }
+  document.getElementById('cfg-btn').addEventListener('click', openCfg);
+  document.getElementById('cfg-close').addEventListener('click', closeCfg);
+  scrim.addEventListener('click', closeCfg);
+  document.getElementById('cfg-save').addEventListener('click', async () => {
+    const res = await api('/v1/providers', {
+      llm: { mode: document.getElementById('l-mode').value, base_url: document.getElementById('l-url').value, model: document.getElementById('l-model').value, api_key: document.getElementById('l-key').value },
+      embedding: { enabled: true, base_url: document.getElementById('e-url').value, model: document.getElementById('e-model').value, dimensions: Number(document.getElementById('e-dims').value || 1024), api_key: document.getElementById('e-key').value },
+    });
+    const out = document.getElementById('cfg-out'); out.style.display = 'block'; out.textContent = '配置已保存！\n' + JSON.stringify(res, null, 2);
+  });
+  document.getElementById('cfg-test').addEventListener('click', async () => {
+    const out = document.getElementById('cfg-out'); out.style.display = 'block'; out.textContent = '测试中…';
+    const res = await api('/v1/providers/test', { target: 'both' });
+    out.textContent = JSON.stringify(res, null, 2);
+  });
+  document.getElementById('cfg-reindex').addEventListener('click', async () => {
+    const out = document.getElementById('cfg-out'); out.style.display = 'block'; out.textContent = '重建向量索引中…';
+    const res = await api('/v1/memory/reindex', { namespace: NS });
+    out.textContent = JSON.stringify(res.reindex, null, 2);
+    await refresh();
+  });
+
+  refresh();
+})();
+</script>
+</body>
+</html>
