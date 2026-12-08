@@ -55,7 +55,7 @@ PKG_ROOT = Path(__file__).resolve().parents[1]
 if str(PKG_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(PKG_ROOT / "src"))
 
-from agent_memory.component import MemoryHub  # noqa: E402
+from agent_memory.component import MemoryComponent, MemoryHub  # noqa: E402
 from agent_memory.providers import EmbeddingClient, EmbeddingConfig, LLMClient, LLMConfig  # noqa: E402
 from agent_memory.store import (  # noqa: E402
     _normalize_f32,
@@ -970,6 +970,75 @@ def run_locomo_benchmark(
             print(msg, file=sys.stderr, flush=True)
 
     try:
+        # Phase 0: Cross-conversation parallel consolidation (each dialogue isolated, chronological within dialogue)
+        if consolidate in ("offline", "online"):
+            uncached_convs: list[tuple[LoCoMoConversation, str]] = []
+            for conv in convs:
+                vkey = f"vault|{conv.sample_id}|cons={consolidate}|llm={llm_model if consolidate == 'online' else 'none'}|turns={len(conv.turns)}"
+                if cache.get_vault(vkey) is None:
+                    uncached_convs.append((conv, vkey))
+            if uncached_convs:
+                if cached_emb is not None:
+                    cached_emb.embed_batch(
+                        [t.formatted for c, _ in uncached_convs for t in c.turns],
+                        text_type="document",
+                    )
+                cons_workers = min(workers, len(uncached_convs), 8)
+                _log(
+                    f"[LoCoMo] Phase 0: Consolidating {len(uncached_convs)}/{len(convs)} uncached conversations "
+                    f"({consolidate}) across {cons_workers} parallel workers..."
+                )
+                t_cons_phase = time.perf_counter()
+
+                def _consolidate_one(conv_obj: LoCoMoConversation, vkey: str) -> tuple[str, float, int, int]:
+                    tc0 = time.perf_counter()
+                    iso_llm = llm_client if consolidate == "online" else LLMClient(LLMConfig(mode="offline"))
+                    sp_iso = MemoryComponent(
+                        tmp_work / "cons_prep" / conv_obj.sample_id,
+                        namespace=conv_obj.sample_id,
+                        profile="general",
+                        llm_client=iso_llm,
+                        embedder=cached_emb,
+                        embedding_sig=cached_emb.sig if cached_emb is not None else "",
+                    )
+                    try:
+                        for t in conv_obj.turns:
+                            sp_iso.observe(
+                                t.formatted,
+                                role="user",
+                                session_id=f"s{t.session_idx}",
+                                now=t.timestamp,
+                                chunk_id=t.dia_id,
+                            )
+                        cres = sp_iso.consolidate(now=conv_obj.eval_now)
+                        active_n = sp_iso.status(now=conv_obj.eval_now)["active_items"]
+                        cache.put_vault(vkey, sp_iso.export_jsonl())
+                        return conv_obj.sample_id, time.perf_counter() - tc0, cres["batches_processed"], active_n
+                    finally:
+                        sp_iso.close()
+
+                done_c = 0
+                if cons_workers <= 1:
+                    for c_obj, vk in uncached_convs:
+                        sid, dt_c, batches_n, active_n = _consolidate_one(c_obj, vk)
+                        done_c += 1
+                        _log(
+                            f"[LoCoMo] Consolidated {sid} ({done_c}/{len(uncached_convs)}) in {dt_c:.1f}s "
+                            f"(batches={batches_n}, active_items={active_n})"
+                        )
+                else:
+                    with ThreadPoolExecutor(max_workers=cons_workers) as pool:
+                        futs = [pool.submit(_consolidate_one, c_obj, vk) for c_obj, vk in uncached_convs]
+                        for fut in as_completed(futs):
+                            sid, dt_c, batches_n, active_n = fut.result()
+                            done_c += 1
+                            elapsed_c = time.perf_counter() - t_cons_phase
+                            _log(
+                                f"[LoCoMo] Consolidated {sid} ({done_c}/{len(uncached_convs)}) in {dt_c:.1f}s "
+                                f"(batches={batches_n}, active_items={active_n}, phase_elapsed={elapsed_c:.1f}s)"
+                            )
+                pa_cons_sec = time.perf_counter() - t_cons_phase
+
         hub = MemoryHub(
             tmp_work / "pa_hub",
             default_profile="general",

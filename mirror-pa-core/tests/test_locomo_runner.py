@@ -174,6 +174,87 @@ class TestLoCoMoRunner(unittest.TestCase):
         self.assertEqual(batch_calls[0], 2)
         self.assertEqual(rep2["telemetry"]["qa_cache_hits"], 6)
 
+    def test_parallel_multi_conversation_consolidation_and_vault_cache(self) -> None:
+        from agent_memory.providers import LLMClient, LLMConfig
+
+        cons_calls = [0]
+
+        def fake_llm_fn(system_prompt: str, user_prompt: str, history: list[dict]) -> str:
+            if "离线睡眠巩固引擎" in system_prompt:
+                cons_calls[0] += 1
+                return json.dumps({
+                    "items": [{
+                        "track": "facts",
+                        "category": "preference",
+                        "subject": "person:Alice",
+                        "content": "Alice likes espresso.",
+                        "event_raw": None,
+                        "horizon": "past_closed",
+                        "topic_key": "drink_preference",
+                        "conflict_action": "none",
+                        "target_item_ids": [],
+                    }]
+                })
+            if "JSON verdict:" in user_prompt:
+                return '{"verdict": "CORRECT", "reason": "ok"}'
+            return "espresso"
+
+        convs_data = [
+            {
+                "sample_id": f"par_conv_{i}",
+                "conversation": {
+                    "session_1_date_time": "1:00 pm on 8 May, 2023",
+                    "session_1": [
+                        {"speaker": "Alice", "dia_id": "D1:1", "text": f"I love drinking espresso number {i}."},
+                    ],
+                },
+                "qa": [
+                    {"question": "What does Alice like to drink?", "answer": "espresso", "evidence": ["D1:1"], "category": 4},
+                ],
+            }
+            for i in range(3)
+        ]
+        data_p = self.tmp / "par_convs.json"
+        data_p.write_text(json.dumps(convs_data), encoding="utf-8")
+        cache_p = self.tmp / "par_cache.db"
+        fake_llm = LLMClient(
+            LLMConfig(mode="openai", base_url="mock://local", api_key="mock", model="fake-llm"),
+            custom_callable=fake_llm_fn,
+        )
+
+        rep1 = run_locomo_benchmark(
+            data_path=data_p,
+            cache_path=cache_p,
+            report_dir=self.tmp / "reports",
+            mode="full",
+            consolidate="online",
+            top_k=4,
+            workers=3,
+            progress=False,
+            tag="par_run1",
+            llm_client_override=fake_llm,
+        )
+        self.assertEqual(cons_calls[0], 3)
+        self.assertEqual(rep1["telemetry"]["pa_active_items_total"], 3)
+        self.assertIn("paired_significance", rep1)
+        self.assertEqual(len(rep1["per_qa_paired"]), 3)
+
+        # Second run reuses all 3 consolidated vaults from cache -> 0 new consolidation calls!
+        rep2 = run_locomo_benchmark(
+            data_path=data_p,
+            cache_path=cache_p,
+            report_dir=self.tmp / "reports",
+            mode="full",
+            consolidate="online",
+            top_k=4,
+            workers=3,
+            progress=False,
+            tag="par_run2",
+            llm_client_override=fake_llm,
+        )
+        self.assertEqual(cons_calls[0], 3)
+        self.assertEqual(rep2["telemetry"]["pa_active_items_total"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()
