@@ -1,17 +1,21 @@
 # mirror-memory
 
-AI Agent 记忆系统仓库，按项目演进与定位拆分为两个独立子项目：
+[English](./README.md) | [中文](./README.zh.md)
 
-| 目录 | 定位 | 核心特点 |
+A unified AI Agent memory repository containing two independent projects: a production-oriented universal PA memory component and the earlier research prototype.
+
+## Repository Structure
+
+| Directory | Role | Summary |
 | :--- | :--- | :--- |
-| **[`mirror-pa-core/`](./mirror-pa-core/)** | **通用 PA 记忆组件（主力使用）** | 零第三方依赖（Python 3.10+ 标准库）、多命名空间隔离、可插拔 `MemoryProfile`（`general` / `companion` / `coding` / 自定义）、时间优先与五重门控、事实矛盾与情绪变化弧线分流、`float32 BLOB` 向量混合检索、JSONL 无锁迁移；同时提供 **Python SDK / 无头 HTTP `/v1` API / 多命名空间 MCP stdio / 可选 Studio 调试台** |
-| **[`mirror-原型/`](./mirror-原型/)** | **研究原型项目** | 基于结构化 Belief（信念）与 7 因子置信度的早期研究原型，包含 K1/K2/K3 三层提取、SQLite/PostgreSQL 双库支持及 M0–M4 租户隔离、删除日志回放与性能基准实验 |
+| **[`mirror-pa-core/`](./mirror-pa-core/)** | **Universal PA Memory Component** | Zero-dependency (Python 3.10+ stdlib) universal memory engine for personal assistants and general AI agents. Supports isolated multi-namespace vaults, pluggable `MemoryProfile` presets (`general` / `companion` / `coding` / custom), temporal-first modeling, 3-way factual conflict vs. affect-shift separation, Five-Check Gate, compact `float32 BLOB` hybrid retrieval (FTS5 + dense vectors), SHA-256 forget tombstones, and portable JSONL export/import. Delivered via **Python SDK**, **Headless HTTP `/v1` API**, **Multi-Namespace MCP Server (`stdio`)**, and an **optional Studio UI**. |
+| **[`mirror-prototype/`](./mirror-prototype/)** | **Research Prototype** | Earlier structured-Belief memory prototype featuring 7-factor confidence scoring, K1/K2/K3 three-tier extraction, dual-database support (SQLite / PostgreSQL), tenancy isolation, deletion-log replay, and M0–M4 performance benchmarks. |
 
 ---
 
-## 快速上手 `mirror-pa-core`（通用 PA 记忆组件）
+## Quickstart: `mirror-pa-core`
 
-详见 [`mirror-pa-core/README.md`](./mirror-pa-core/README.md)。
+Full documentation: [`mirror-pa-core/README.md`](./mirror-pa-core/README.md)
 
 ### 1. Python SDK
 
@@ -20,24 +24,26 @@ from agent_memory import MemoryHub
 
 hub = MemoryHub("./memory_data")
 mem = hub.space("project_alpha", profile="coding")
-mem.observe("仓库使用 pytest 跑单测，禁止修改 migrations/ 目录。", metadata={"env": "prod"})
+mem.observe("Use pytest for tests; never modify migrations/ directly.", metadata={"env": "prod"})
 mem.consolidate()
-packet = mem.recall("修改 migrations 要注意什么？", metadata_filter={"env": "prod"})
+
+packet = mem.recall("Any rules before touching migrations?", metadata_filter={"env": "prod"})
 print(packet.rendered_context)
 ```
 
-### 2. 无头 HTTP `/v1` API / 可选可视化调试台
+### 2. Headless HTTP `/v1` API & Optional Visual Studio
 
 ```bash
 cd mirror-pa-core
-# 纯无头 REST API（支持 --api-key 开启 Bearer 鉴权）
+
+# Headless REST API (add --api-key for Bearer auth)
 PYTHONPATH=src python3 -m agent_memory.cli serve-api --data-dir ./memory_data --port 8790
 
-# 挂载可选 Studio 调试台
+# Optional visual debugger UI at http://127.0.0.1:8790/
 PYTHONPATH=src python3 -m agent_memory.cli studio --data-dir ./memory_data --port 8790
 ```
 
-### 3. 标准 MCP Server（stdio）
+### 3. Standard MCP Server (`stdio`)
 
 ```bash
 cd mirror-pa-core
@@ -45,7 +51,7 @@ PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client standard   # Anti
 PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client opencode   # OpenCode
 ```
 
-### 4. 运行测试
+### 4. Run Tests
 
 ```bash
 cd mirror-pa-core
@@ -54,10 +60,10 @@ PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
 
 ---
 
-## 查看研究原型 `mirror-原型`
+## Research Prototype: `mirror-prototype`
 
-原项目的完整提交历史均已通过 `git mv` 保留在 [`mirror-原型/`](./mirror-原型/) 下，详见 [`mirror-原型/README.zh.md`](./mirror-原型/README.zh.md) 与 [`mirror-原型/README.md`](./mirror-原型/README.md)。
+All original commit history is preserved under [`mirror-prototype/`](./mirror-prototype/). See [`mirror-prototype/README.md`](./mirror-prototype/README.md) ([中文](./mirror-prototype/README.zh.md)) for architecture details, benchmarks, and database setup.
 
-## 许可证
+## License
 
-Apache-2.0（见根目录 [`LICENSE`](./LICENSE)）。
+Apache-2.0 — see [`LICENSE`](./LICENSE).

@@ -9,11 +9,11 @@ on:
   push:
     branches: [main, "feat/m2-postgres", "feat/m3-purpose", "feat/m4-deletion-replay"]
     paths:
-      - "mirror-原型/**"
+      - "mirror-prototype/**"
       - ".github/workflows/dual-db.yml"
   pull_request:
     paths:
-      - "mirror-原型/**"
+      - "mirror-prototype/**"
       - ".github/workflows/dual-db.yml"
   workflow_dispatch:
 
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 90
     defaults:
       run:
-        working-directory: mirror-原型
+        working-directory: mirror-prototype
     strategy:
       fail-fast: false
       matrix:

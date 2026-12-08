@@ -1,24 +1,26 @@
-# `agent-memory-core`
+# `mirror-pa-core` (`agent-memory-core`)
 
-零第三方依赖、本地优先、提供方无关的**通用 AI 记忆组件**（Python SDK · 无头 HTTP `/v1` API · 标准 MCP Server · 可选可视化调试台）。
+[English](./README.md) | [中文](./README.zh.md)
 
----
-
-## 为什么是通用记忆组件？
-
-1. **多命名空间严格隔离（`MemoryHub`）**：按 `namespace`（用户 / 项目 / Agent）彻底隔离 SQLite WAL 数据库与 Markdown 档案，零跨租户串台风险。
-2. **可插拔场景预设（`MemoryProfile`）**：
-   - `general`（默认）：通用助手（`facts.md / people.md / timeline.md / constraints.md / notes.md`）
-   - `companion`：个人陪伴（强化情绪变化弧线 `affect_shift`、跨天压力轨迹升格与低落防打岔门控）
-   - `coding`：工程代码协作（`architecture.md / team.md / roadmap.md / constraints.md / debug_lessons.md`）
-   - 自定义：直接构造 `MemoryProfile(...)` 传入任意轨道、半衰期与门控阈值。
-3. **提供方无关**：支持任意 OpenAI 兼容 LLM（OpenAI / OpenCode Zen / DeepSeek / Ollama / vLLM / 自定义函数）与 DashScope 原生 `text-embedding-v4` / OpenAI 兼容向量模型，零 Key 时自动降级离线规则引擎。
-4. **高性能本地存储 + 零锁定**：SQLite WAL + FTS5 + 紧凑二进制 `float32 BLOB` 向量（1,000 条 1024 维仅 ~5 MB，本地检索 ~16 ms），支持任意 `metadata` 过滤与 **JSONL 便携导入/导出**。
-5. **时间优先 + 五重非补偿门控 + 原子遗忘**：模糊时间保真、前瞻自动日落、三分类事实冲突（`evolution / correction / disputed`）、情绪弧线隔离、硬约束内存向量复核与 SHA-256 不可逆墓碑。
+Zero-dependency, local-first, provider-agnostic **universal AI memory component** delivered across four surfaces sharing one core engine: **Python SDK**, **Headless HTTP `/v1` API**, **Multi-Namespace MCP Server (`stdio`)**, and an **optional Studio debugger UI**.
 
 ---
 
-## 1. Python SDK 快速上手
+## Key Capabilities
+
+1. **Strict Multi-Namespace Isolation (`MemoryHub`)**: Isolates SQLite WAL databases and human-readable Markdown vaults per `namespace` (user / project / agent), with zero cross-tenant leakage.
+2. **Pluggable Domain Presets (`MemoryProfile`)**:
+   - `general` (default): Universal AI assistant (`facts.md`, `people.md`, `timeline.md`, `constraints.md`, `notes.md`)
+   - `companion`: Personal companion AI (emotional arc `affect_shift` tracking, multi-day stress promotion, distressed anti-interruption gate)
+   - `coding`: Software engineering & workspace assistant (`architecture.md`, `team.md`, `roadmap.md`, `constraints.md`, `debug_lessons.md`)
+   - Custom: Instantiate `MemoryProfile(...)` directly with custom tracks, half-lives, and gate policies.
+3. **Provider-Agnostic**: Works with any OpenAI-compatible LLM (OpenAI / OpenCode Zen / DeepSeek / Ollama / vLLM / custom callable) and DashScope native `text-embedding-v4` or OpenAI-compatible embeddings; automatically degrades to a deterministic offline rule engine when no API key is set.
+4. **Compact Local Storage & Portability**: SQLite `WAL` + FTS5 + unit-normalized binary `float32 BLOB` vectors (~5 MB for 1,000 × 1024d vectors, ~16 ms local search), arbitrary `metadata` filtering, and lock-in-free **JSONL export/import**.
+5. **Temporal-First + Five-Check Gate + Atomic Forget**: Fuzzy time preservation, prospective auto-sunset, 3-way factual conflict resolution (`evolution` / `correction` / `disputed`) separated from emotional shifts (`affect_shift`), cached dense-vector hard-boundary checks, and irreversible SHA-256 tombstones.
+
+---
+
+## 1. Python SDK
 
 ```python
 from agent_memory import MemoryHub, LLMConfig, EmbeddingConfig
@@ -26,66 +28,66 @@ from agent_memory import MemoryHub, LLMConfig, EmbeddingConfig
 hub = MemoryHub(
     "./memory_data",
     default_profile="general",
-    # 可选：接入任意 OpenAI 兼容 LLM 与 DashScope/OpenAI Embedding；不填则纯离线运行
+    # Optional: plug in any OpenAI-compatible LLM and DashScope/OpenAI Embedding; works offline by default
     # llm_config=LLMConfig(base_url="...", api_key="...", model="..."),
     # embedding_config=EmbeddingConfig(base_url="https://dashscope.aliyuncs.com/api/v1", api_key="...", model="text-embedding-v4"),
 )
 
-# 1. 工程项目空间（coding 预设）
+# 1) Engineering workspace (coding profile)
 code_mem = hub.space("project_backend", profile="coding")
-code_mem.observe("本项目统一使用 pytest，严禁直接修改 migrations/ 目录。", metadata={"repo": "api"})
+code_mem.observe("Use pytest for unit tests; never modify migrations/ directly.", metadata={"repo": "api"})
 code_mem.consolidate()
-pkt = code_mem.recall("怎么跑测试？我可以改 migrations 吗？")
+pkt = code_mem.recall("How should I run tests and handle migrations?")
 print(pkt.rendered_context)
 
-# 2. 个人陪伴空间（companion 预设，完全与 project_backend 隔离）
+# 2) Personal companion space (completely isolated from project_backend)
 life_mem = hub.space("user_alice", profile="companion")
-life_mem.observe("这份工作真让我透不过气，好想离职。")
+life_mem.observe("Work has been overwhelming lately and I feel burned out.")
 life_mem.consolidate()
 
-# 3. 便携 JSONL 导出 / 导入（零 SQLite 锁定）
+# 3) Portable JSONL export / import (zero SQLite lock-in)
 dump = code_mem.export_jsonl()
 hub.space("project_backup", profile="coding").import_jsonl(dump)
 ```
 
 ---
 
-## 2. 无头 HTTP `/v1` API（任意语言 / 框架直接接入）
+## 2. Headless HTTP `/v1` API
 
 ```bash
-# 纯无头模式（推荐用于服务端/Sidecar）
-PYTHONPATH=src python3.12 -m agent_memory.cli serve-api --data-dir ./memory_data --port 8790 --api-key my-secret
+# Headless API sidecar (recommended for backend/cross-language use)
+PYTHONPATH=src python3 -m agent_memory.cli serve-api --data-dir ./memory_data --port 8790 --api-key my-secret
 
-# 或带可选可视化调试面板（浏览器访问 http://127.0.0.1:8790/）
-PYTHONPATH=src python3.12 -m agent_memory.cli studio --data-dir ./memory_data --port 8790
+# Or mount the optional visual debugger UI at http://127.0.0.1:8790/
+PYTHONPATH=src python3 -m agent_memory.cli studio --data-dir ./memory_data --port 8790
 ```
 
-核心接口：
+Endpoints:
 - `GET  /v1/health` · `GET/POST /v1/namespaces` · `DELETE /v1/namespaces/<ns>`
 - `POST /v1/memory/observe` · `/recall` · `/consolidate` · `/forget` · `/items` · `/notes` · `/export` · `/import` · `/reindex` · `/status`
 - `GET/POST /v1/providers` · `POST /v1/providers/test`
 
 ---
 
-## 3. 标准 MCP Server（Antigravity / OpenCode / Claude Code / Cursor）
+## 3. Standard MCP Server (`stdio`)
 
 ```bash
-# 生成通用 mcpServers JSON
-PYTHONPATH=src python3.12 -m agent_memory.cli mcp-config --client standard
+# Generate standard mcpServers JSON (Antigravity / Claude Code / Cursor)
+PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client standard
 
-# 生成 OpenCode opencode.json 配置
-PYTHONPATH=src python3.12 -m agent_memory.cli mcp-config --client opencode
+# Generate OpenCode config
+PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client opencode
 
-# 生成 macOS launchd 每日 03:15 静默巩固配置
-PYTHONPATH=src python3.12 -m agent_memory.cli mcp-config --client launchd
+# Generate macOS launchd nightly sleep-worker plist
+PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client launchd
 ```
 
-所有 MCP 工具（`memory_recall / observe / consolidate / forget / list / note / namespaces / status`）均原生支持 `namespace` 与 `profile` 参数，资源 URI 为 `memory://<namespace>/<filename>`。
+All 8 MCP tools (`memory_recall`, `memory_observe`, `memory_consolidate`, `memory_forget`, `memory_list`, `memory_note`, `memory_namespaces`, `memory_status`) natively accept `namespace` and `profile`, with dynamic resources exposed at `memory://<namespace>/<filename>`.
 
 ---
 
-## 4. 运行测试
+## 4. Run Tests
 
 ```bash
-PYTHONPATH=src python3.12 -m unittest discover -s tests -v
+PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
 ```
