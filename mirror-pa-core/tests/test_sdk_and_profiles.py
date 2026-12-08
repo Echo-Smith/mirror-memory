@@ -295,6 +295,31 @@ class TestSDKAndProfiles(unittest.TestCase):
         finally:
             hub.close()
 
+    def test_same_session_neighbor_expansion_respects_boundaries_and_sessions(self) -> None:
+        hub = MemoryHub(self.tmp)
+        try:
+            t0 = datetime(2026, 11, 1, 10, 0, tzinfo=TZ_CN)
+            sp = hub.space("neighbor_ns", profile="general")
+            # Session 1: anchor turn + answer turn + adjacent hard boundary
+            sp.observe("以前那段分手的前任，我绝对不要再提了。", session_id="s1", now=t0)
+            sp.observe("关于明年读研的职业方向规划，你觉得怎么样？", session_id="s1", now=t0 + timedelta(minutes=1))
+            sp.observe("去学心理咨询！", session_id="s1", now=t0 + timedelta(minutes=2))
+            # Session 2: unrelated turn right after in time, different session
+            sp.observe("今天午饭吃了牛肉面。", session_id="s2", now=t0 + timedelta(minutes=3))
+            sp.consolidate(now=t0 + timedelta(hours=1))
+
+            pkt = sp.recall("职业方向规划？", now=t0 + timedelta(days=1))
+            # Next turn in s1 ("心理咨询") is pulled in as adjacent context
+            self.assertIn("心理咨询", pkt.rendered_context)
+            self.assertIn("[邻接上下文<-", pkt.rendered_context)
+            # Previous turn in s1 is a hard_boundary -> MUST NOT leak into raw excerpts in rendered_context!
+            raw_section = pkt.rendered_context.split("#### 原始对话片段", 1)[-1]
+            self.assertNotIn("前任", raw_section)
+            # Turn in s2 MUST NOT be pulled as neighbor of s1
+            self.assertNotIn("牛肉面", pkt.rendered_context)
+        finally:
+            hub.close()
+
 
 if __name__ == "__main__":
     unittest.main()

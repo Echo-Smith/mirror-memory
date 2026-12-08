@@ -1,0 +1,555 @@
+{
+  "meta": {
+    "timestamp": "2026-12-08T08:57:01.164067+00:00",
+    "mode": "retrieval",
+    "top_k": 8,
+    "rag_top_k": 15,
+    "consolidate": "none",
+    "embedding_sig": "offline-fts5-only",
+    "llm_model": "none",
+    "conversations_evaluated": 10,
+    "turns_ingested": 5882,
+    "qas_evaluated": 1986
+  },
+  "telemetry": {
+    "pa_ingest_sec": 1.03,
+    "pa_consolidate_sec": 0.0,
+    "pa_total_db_mb": 4.426,
+    "emb_api_calls": 0,
+    "emb_cache_hits": 0
+  },
+  "systems": {
+    "mirror_pa_core": {
+      "overall_non_adv": {
+        "count": 1540,
+        "any_hit_rate": 0.7552,
+        "full_recall": 0.6861,
+        "mrr": 0.4426,
+        "context_preserved_full": 0.6861,
+        "gate_drop_count": 0,
+        "avg_excerpts": 14.16,
+        "avg_context_chars": 2843.9,
+        "latency_p50_ms": 9.33,
+        "latency_p95_ms": 11.12
+      },
+      "overall_all": {
+        "count": 1986,
+        "any_hit_rate": 0.7724,
+        "full_recall": 0.7181,
+        "mrr": 0.4467,
+        "context_preserved_full": 0.7181,
+        "gate_drop_count": 0,
+        "avg_excerpts": 14.11,
+        "avg_context_chars": 2843.9,
+        "latency_p50_ms": 9.37,
+        "latency_p95_ms": 11.03
+      },
+      "by_category": {
+        "multi_hop": {
+          "count": 282,
+          "any_hit_rate": 0.6596,
+          "full_recall": 0.3828,
+          "mrr": 0.2907,
+          "context_preserved_full": 0.3828,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.58,
+          "avg_context_chars": 2994.1,
+          "latency_p50_ms": 9.33,
+          "latency_p95_ms": 11.75
+        },
+        "temporal": {
+          "count": 321,
+          "any_hit_rate": 0.7632,
+          "full_recall": 0.7339,
+          "mrr": 0.5247,
+          "context_preserved_full": 0.7339,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.13,
+          "avg_context_chars": 2789.5,
+          "latency_p50_ms": 9.14,
+          "latency_p95_ms": 10.69
+        },
+        "open_domain": {
+          "count": 96,
+          "any_hit_rate": 0.4271,
+          "full_recall": 0.327,
+          "mrr": 0.2335,
+          "context_preserved_full": 0.327,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.26,
+          "avg_context_chars": 2796.3,
+          "latency_p50_ms": 9.27,
+          "latency_p95_ms": 10.76
+        },
+        "single_hop": {
+          "count": 841,
+          "any_hit_rate": 0.8216,
+          "full_recall": 0.8105,
+          "mrr": 0.486,
+          "context_preserved_full": 0.8105,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.02,
+          "avg_context_chars": 2819.7,
+          "latency_p50_ms": 9.38,
+          "latency_p95_ms": 11.1
+        },
+        "adversarial": {
+          "count": 446,
+          "any_hit_rate": 0.8318,
+          "full_recall": 0.8285,
+          "mrr": 0.4608,
+          "context_preserved_full": 0.8285,
+          "gate_drop_count": 0,
+          "avg_excerpts": 13.93,
+          "avg_context_chars": 2844.1,
+          "latency_p50_ms": 9.47,
+          "latency_p95_ms": 10.65
+        }
+      },
+      "failure_attribution": {
+        "missed_all_evidence": 377,
+        "partial_evidence_only": 197
+      }
+    },
+    "pure_rag": {
+      "overall_non_adv": {
+        "count": 1540,
+        "any_hit_rate": 0.7006,
+        "full_recall": 0.6316,
+        "mrr": 0.4375,
+        "context_preserved_full": 0.6316,
+        "gate_drop_count": 0,
+        "avg_excerpts": 14.96,
+        "avg_context_chars": 2802.3,
+        "latency_p50_ms": 6.71,
+        "latency_p95_ms": 7.96
+      },
+      "overall_all": {
+        "count": 1986,
+        "any_hit_rate": 0.7024,
+        "full_recall": 0.6474,
+        "mrr": 0.4399,
+        "context_preserved_full": 0.6474,
+        "gate_drop_count": 0,
+        "avg_excerpts": 14.96,
+        "avg_context_chars": 2805.8,
+        "latency_p50_ms": 6.72,
+        "latency_p95_ms": 7.93
+      },
+      "by_category": {
+        "multi_hop": {
+          "count": 282,
+          "any_hit_rate": 0.6348,
+          "full_recall": 0.3717,
+          "mrr": 0.289,
+          "context_preserved_full": 0.3717,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.94,
+          "avg_context_chars": 2832.1,
+          "latency_p50_ms": 6.59,
+          "latency_p95_ms": 7.96
+        },
+        "temporal": {
+          "count": 321,
+          "any_hit_rate": 0.7726,
+          "full_recall": 0.7417,
+          "mrr": 0.527,
+          "context_preserved_full": 0.7417,
+          "gate_drop_count": 0,
+          "avg_excerpts": 15.0,
+          "avg_context_chars": 2757.9,
+          "latency_p50_ms": 6.61,
+          "latency_p95_ms": 7.93
+        },
+        "open_domain": {
+          "count": 96,
+          "any_hit_rate": 0.4167,
+          "full_recall": 0.3069,
+          "mrr": 0.2331,
+          "context_preserved_full": 0.3069,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.72,
+          "avg_context_chars": 2564.5,
+          "latency_p50_ms": 6.77,
+          "latency_p95_ms": 7.89
+        },
+        "single_hop": {
+          "count": 841,
+          "any_hit_rate": 0.7277,
+          "full_recall": 0.7138,
+          "mrr": 0.4765,
+          "context_preserved_full": 0.7138,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.97,
+          "avg_context_chars": 2836.3,
+          "latency_p50_ms": 6.81,
+          "latency_p95_ms": 8.01
+        },
+        "adversarial": {
+          "count": 446,
+          "any_hit_rate": 0.7085,
+          "full_recall": 0.7018,
+          "mrr": 0.4481,
+          "context_preserved_full": 0.7018,
+          "gate_drop_count": 0,
+          "avg_excerpts": 14.97,
+          "avg_context_chars": 2818.0,
+          "latency_p50_ms": 6.75,
+          "latency_p95_ms": 7.69
+        }
+      },
+      "failure_attribution": {
+        "missed_all_evidence": 461,
+        "partial_evidence_only": 192
+      }
+    }
+  },
+  "failure_samples": [
+    {
+      "sample_id": "conv-26",
+      "category": "open_domain",
+      "question": "What fields would Caroline be likely to pursue in her educaton?",
+      "gold_evidence": [
+        "D1:9",
+        "D1:11"
+      ],
+      "retrieved_ids": [
+        "D13:7",
+        "D4:14",
+        "D7:8",
+        "D8:8",
+        "D19:13"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What is Caroline's identity?",
+      "gold_evidence": [
+        "D1:5"
+      ],
+      "retrieved_ids": [
+        "D13:13",
+        "D11:12",
+        "D16:9",
+        "D17:19",
+        "D3:3"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What is Caroline's relationship status?",
+      "gold_evidence": [
+        "D3:13",
+        "D2:14"
+      ],
+      "retrieved_ids": [
+        "D16:14",
+        "D16:15",
+        "D19:13",
+        "D15:13",
+        "D10:15"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "Where did Caroline move from 4 years ago?",
+      "gold_evidence": [
+        "D3:13",
+        "D4:3"
+      ],
+      "retrieved_ids": [
+        "D15:21",
+        "D4:5",
+        "D8:29",
+        "D3:1",
+        "D3:17"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What career path has Caroline decided to persue?",
+      "gold_evidence": [
+        "D4:13",
+        "D1:11"
+      ],
+      "retrieved_ids": [
+        "D4:12",
+        "D1:9",
+        "D4:11",
+        "D7:7",
+        "D15:23"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "open_domain",
+      "question": "Would Caroline still want to pursue counseling as a career if she hadn't received support growing up?",
+      "gold_evidence": [
+        "D4:15",
+        "D3:5"
+      ],
+      "retrieved_ids": [
+        "D7:7",
+        "D4:14",
+        "D4:11",
+        "D1:11",
+        "D4:15"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What activities does Melanie partake in?",
+      "gold_evidence": [
+        "D5:4",
+        "D9:1",
+        "D1:12",
+        "D1:18"
+      ],
+      "retrieved_ids": [
+        "D15:10",
+        "D5:4",
+        "D19:14",
+        "D17:18",
+        "D13:18"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What do Melanie's kids like?",
+      "gold_evidence": [
+        "D6:6",
+        "D4:8"
+      ],
+      "retrieved_ids": [
+        "D19:4",
+        "D1:2",
+        "D8:3",
+        "D19:6",
+        "D1:18"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What does Melanie do to destress?",
+      "gold_evidence": [
+        "D7:22",
+        "D5:4"
+      ],
+      "retrieved_ids": [
+        "D7:20",
+        "D19:14",
+        "D17:18",
+        "D13:18",
+        "D1:8"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "open_domain",
+      "question": "Would Caroline pursue writing as a career option?",
+      "gold_evidence": [
+        "D7:5",
+        "D7:9"
+      ],
+      "retrieved_ids": [
+        "D1:9",
+        "D7:7",
+        "D4:14",
+        "D4:11",
+        "D7:8"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "open_domain",
+      "question": "Would Melanie be considered a member of the LGBTQ community?",
+      "gold_evidence": [],
+      "retrieved_ids": [
+        "D14:34",
+        "D9:2",
+        "D5:2",
+        "D5:1",
+        "D3:2"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "temporal",
+      "question": "When did Melanie go camping in June?",
+      "gold_evidence": [
+        "D4:8"
+      ],
+      "retrieved_ids": [
+        "D18:20",
+        "D10:13",
+        "D9:1",
+        "D2:7",
+        "D4:6"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What LGBTQ+ events has Caroline participated in?",
+      "gold_evidence": [
+        "D5:1",
+        "D8:17",
+        "D3:1",
+        "D1:3"
+      ],
+      "retrieved_ids": [
+        "D10:5",
+        "D7:2",
+        "D10:6",
+        "D1:3",
+        "D3:2"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What events has Caroline participated in to help children?",
+      "gold_evidence": [
+        "D9:2",
+        "D3:3"
+      ],
+      "retrieved_ids": [
+        "D7:2",
+        "D10:6",
+        "D10:5",
+        "D8:32",
+        "D10:8"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What did Melanie paint recently?",
+      "gold_evidence": [
+        "D8:6",
+        "D9:17"
+      ],
+      "retrieved_ids": [
+        "D14:30",
+        "D13:8",
+        "D17:13",
+        "D10:8",
+        "D17:8"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What activities has Melanie done with her family?",
+      "gold_evidence": [
+        "D8:4",
+        "D8:6",
+        "D9:1",
+        "D6:4",
+        "D1:18",
+        "D3:14"
+      ],
+      "retrieved_ids": [
+        "D15:10",
+        "D5:4",
+        "D18:12",
+        "D8:29",
+        "D4:10"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "In what ways is Caroline participating in the LGBTQ community?",
+      "gold_evidence": [
+        "D10:3",
+        "D5:1",
+        "D9:12",
+        "D9:2"
+      ],
+      "retrieved_ids": [
+        "D10:3",
+        "D14:34",
+        "D9:2",
+        "D5:2",
+        "D5:1"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "How many times has Melanie gone to the beach in 2023?",
+      "gold_evidence": [
+        "D10:8",
+        "D6:16"
+      ],
+      "retrieved_ids": [
+        "D10:10",
+        "D18:14",
+        "D10:18",
+        "D4:6",
+        "D18:15"
+      ],
+      "failure_bucket": "partial_evidence_only"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "open_domain",
+      "question": "Would Melanie be more interested in going to a national park or a theme park?",
+      "gold_evidence": [
+        "D10:12",
+        "D10:14"
+      ],
+      "retrieved_ids": [
+        "D16:19",
+        "D11:3",
+        "D11:13",
+        "D15:12",
+        "D15:2"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    },
+    {
+      "sample_id": "conv-26",
+      "category": "multi_hop",
+      "question": "What kind of art does Caroline make?",
+      "gold_evidence": [
+        "D11:12",
+        "D11:8",
+        "D9:14"
+      ],
+      "retrieved_ids": [
+        "D4:17",
+        "D6:8",
+        "D2:9",
+        "D4:12",
+        "D16:7"
+      ],
+      "failure_bucket": "missed_all_evidence"
+    }
+  ]
+}

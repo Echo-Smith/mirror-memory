@@ -37,6 +37,8 @@ class GatePolicy:
     allow_open_loop_proactive: bool = True
     default_top_k: int = 6
     expanded_top_k: int = 8
+    neighbor_window: int = 1
+    neighbor_anchor_limit: int = 4
 
 
 @dataclass(frozen=True)

@@ -284,13 +284,37 @@ class MemoryComponent:
             raw_excerpts.append(
                 {
                     "chunk_id": ep.chunk_id,
+                    "session_id": ep.session_id,
                     "role": ep.role,
                     "score": score,
                     "started_at": ep.started_at.isoformat(),
                     "raw_dialogue": ep.raw_dialogue,
                     "metadata": ep.metadata,
+                    "is_neighbor": False,
                 }
             )
+
+        if raw_hits and policy.neighbor_window > 0 and policy.neighbor_anchor_limit > 0:
+            neighbors = self.store.get_session_neighbors(
+                raw_hits[: policy.neighbor_anchor_limit],
+                window=policy.neighbor_window,
+                metadata_filter=metadata_filter,
+                exclude_ids=matched_chunk_ids,
+            )
+            for nb_ep, nb_score, anchor_cid in neighbors:
+                raw_excerpts.append(
+                    {
+                        "chunk_id": nb_ep.chunk_id,
+                        "session_id": nb_ep.session_id,
+                        "role": nb_ep.role,
+                        "score": nb_score,
+                        "started_at": nb_ep.started_at.isoformat(),
+                        "raw_dialogue": nb_ep.raw_dialogue,
+                        "metadata": nb_ep.metadata,
+                        "is_neighbor": True,
+                        "anchor_chunk_id": anchor_cid,
+                    }
+                )
 
         surface: list[GateDecision] = []
         silent: list[GateDecision] = []
@@ -375,8 +399,9 @@ class MemoryComponent:
                 for ex in safe_excerpts:
                     ev_date = str(ex.get("started_at", ""))[:10]
                     role_tag = " [助手历史回复]" if ex.get("role") == "assistant" else ""
+                    nb_tag = f" [邻接上下文<-{ex['anchor_chunk_id']}]" if ex.get("is_neighbor") else ""
                     stale_tag = " [历史已更新，非现状]" if (ex["chunk_id"] in superseded_chunks and ex["chunk_id"] not in active_chunks) else ""
-                    lines.append(f"- [{ev_date}] ({ex['chunk_id']}, score={ex['score']}{role_tag}{stale_tag}) {ex['raw_dialogue']}")
+                    lines.append(f"- [{ev_date}] ({ex['chunk_id']}, score={ex['score']}{role_tag}{nb_tag}{stale_tag}) {ex['raw_dialogue']}")
 
         return RecallPacket(
             namespace=self.namespace,

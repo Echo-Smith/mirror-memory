@@ -13,3 +13,5 @@ build/
 .providers.json
 memory_data/
 studio_vault/
+benchmarks/data/
+benchmarks/cache/

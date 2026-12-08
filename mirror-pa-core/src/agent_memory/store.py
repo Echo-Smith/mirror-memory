@@ -30,12 +30,47 @@ def _iso_to_dt(s: Optional[str]) -> Optional[datetime]:
 
 
 STOP_TOKENS = frozenset({
+    # Chinese conversational stopwords
     "我们", "是不是", "什么", "时候", "东西", "有关", "记得", "忘了", "来着", "自己", "觉得",
     "感觉", "不过", "还是", "但是", "就是", "这个", "那个", "一下", "一点", "怎么", "可以",
     "应该", "好像", "因为", "所以", "然后", "其实", "真的", "最近", "今天", "现在", "以前",
     "之前", "之后", "突然", "看来", "一直", "开始", "有点", "已经", "没有", "不是", "不会",
-    "the", "and", "for", "that", "this", "with", "about", "what", "when", "have",
+    # English functional stopwords
+    "the", "and", "for", "that", "this", "with", "about", "what", "when", "where", "which",
+    "who", "whom", "whose", "why", "how", "have", "has", "had", "having", "did", "does", "do",
+    "doing", "done", "was", "were", "are", "is", "am", "be", "been", "being", "will", "would",
+    "shall", "should", "can", "could", "may", "might", "must", "not", "no", "nor", "but", "or",
+    "yet", "so", "if", "then", "than", "too", "very", "just", "only", "also", "even", "still",
+    "from", "into", "onto", "over", "under", "between", "through", "during", "before", "after",
+    "above", "below", "out", "off", "up", "down", "in", "on", "at", "by", "to", "of", "as",
+    "her", "his", "him", "she", "he", "they", "them", "their", "theirs", "its", "it", "you",
+    "your", "yours", "we", "us", "our", "ours", "me", "my", "mine", "myself", "yourself",
+    "himself", "herself", "themselves", "some", "any", "all", "both", "each", "few", "more",
+    "most", "other", "such", "own", "same", "here", "there", "now", "well", "really", "actually",
+    "like", "just", "got", "get", "gets", "getting", "going", "go", "went", "gone", "make",
+    "made", "take", "took", "say", "said", "know", "think", "see", "want", "one", "two",
+    "something", "anything", "everything", "nothing", "someone", "anyone", "everyone",
+    "likely", "mention", "mentioned", "conversation", "talk", "talked", "talking",
 })
+
+
+def _light_en_stem(word: str) -> str:
+    """Zero-dependency conservative English inflection stemmer for recall without prefix collision."""
+    if len(word) <= 4:
+        return word
+    if word.endswith("ies") and len(word) > 5:
+        return word[:-3] + "y"
+    if word.endswith("ing") and len(word) > 6:
+        stem = word[:-3]
+        return stem[:-1] if (len(stem) >= 3 and stem[-1] == stem[-2]) else stem
+    if word.endswith("ed") and len(word) > 5:
+        stem = word[:-2]
+        return stem[:-1] if (len(stem) >= 3 and stem[-1] == stem[-2]) else stem
+    if word.endswith("es") and len(word) > 5 and word[-3] in ("s", "x", "z", "h"):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss") and len(word) > 4:
+        return word[:-1]
+    return word
 
 STOP_CJK_CHARS = frozenset(
     "我你他她它们的了在是有就也都还很太真这那一二个只来去到上下里中说把被让给跟和与或"
@@ -50,9 +85,9 @@ def tokenize_for_fts(text: str) -> str:
     for word in re.findall(r"[A-Za-z0-9_]+", text.lower()):
         if len(word) >= 2 and word not in STOP_TOKENS:
             primary.append(word)
-            if len(word) >= 5:
-                primary.append(word[:4])
-                primary.append(word[:5])
+            stem = _light_en_stem(word)
+            if stem != word and len(stem) >= 3 and stem not in STOP_TOKENS:
+                secondary.append(stem)
     for run in re.findall(r"[\u4e00-\u9fff]+", text):
         if len(run) == 1:
             if run not in STOP_CJK_CHARS:
@@ -75,8 +110,9 @@ def _ngram_counter(text: str) -> Counter:
         if word in STOP_TOKENS:
             continue
         grams.extend([word, word, word])
-        if len(word) >= 5:
-            grams.append(word[:5])
+        stem = _light_en_stem(word)
+        if stem != word and len(stem) >= 3 and stem not in STOP_TOKENS:
+            grams.append(stem)
     for run in re.findall(r"[\u4e00-\u9fff]+", text):
         for i in range(len(run) - 1):
             bg = run[i : i + 2]
@@ -164,6 +200,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS episodes_fts USING fts5(
     chunk_id UNINDEXED,
     fts_tokens
 );
+
+CREATE INDEX IF NOT EXISTS idx_episodes_session_time
+    ON episodes (session_id, started_at);
 
 CREATE TABLE IF NOT EXISTS memory_items (
     item_id           TEXT PRIMARY KEY,
@@ -472,11 +511,19 @@ class MemoryStore:
             fts_expr = " OR ".join(f'"{t}"' for t in q_tokens[:48])
             try:
                 fts_rows = self.conn.execute(
-                    "SELECT chunk_id, bm25(episodes_fts) AS rank FROM episodes_fts WHERE episodes_fts MATCH ? LIMIT 40",
-                    (fts_expr,),
+                    "SELECT chunk_id, bm25(episodes_fts) AS rank FROM episodes_fts "
+                    "WHERE episodes_fts MATCH ? ORDER BY rank ASC LIMIT ?",
+                    (fts_expr, max(60, top_k * 8)),
                 ).fetchall()
-                for idx, r in enumerate(fts_rows):
-                    fts_scores[r["chunk_id"]] = 1.0 / (idx + 1.5)
+                # SQLite FTS5 bm25() is negative (more negative = stronger match)
+                pos_ranks = [(r["chunk_id"], max(0.0, -float(r["rank"]))) for r in fts_rows]
+                max_bm = max((sc for _, sc in pos_ranks), default=0.0)
+                if max_bm > 1e-9:
+                    for cid, sc in pos_ranks:
+                        fts_scores[cid] = sc / max_bm
+                else:
+                    for idx, (cid, _) in enumerate(pos_ranks):
+                        fts_scores[cid] = 1.0 / (idx + 1.5)
             except sqlite3.OperationalError:
                 pass
 
@@ -535,6 +582,55 @@ class MemoryStore:
                 scored.append((ep, round(score, 4)))
         scored.sort(key=lambda pair: pair[1], reverse=True)
         return scored[:top_k]
+
+    def get_session_neighbors(
+        self,
+        anchor_hits: list[tuple[Episode, float]],
+        *,
+        window: int = 1,
+        metadata_filter: Optional[dict[str, Any]] = None,
+        exclude_ids: Optional[set[str]] = None,
+    ) -> list[tuple[Episode, float, str]]:
+        """Fetch ±window adjacent turns inside the same session for top retrieved anchors."""
+        if not anchor_hits or window <= 0:
+            return []
+        excluded = set(exclude_ids or set())
+        excluded.update(ep.chunk_id for ep, _ in anchor_hits)
+
+        session_ids = list(dict.fromkeys(ep.session_id for ep, _ in anchor_hits))
+        placeholders = ",".join("?" * len(session_ids))
+        rows = self.conn.execute(
+            f"SELECT chunk_id, session_id, started_at, ended_at, timezone, raw_dialogue, summary, affect_tone, role, consolidated, metadata_json "
+            f"FROM episodes WHERE session_id IN ({placeholders}) ORDER BY session_id ASC, started_at ASC, rowid ASC",
+            session_ids,
+        ).fetchall()
+
+        by_session: dict[str, list[Episode]] = {}
+        for r in rows:
+            ep = self._row_to_episode(r)
+            if _matches_metadata(ep.metadata, metadata_filter):
+                by_session.setdefault(ep.session_id, []).append(ep)
+
+        out: list[tuple[Episode, float, str]] = []
+        seen_neighbors: set[str] = set()
+        for anchor_ep, anchor_score in anchor_hits:
+            seq = by_session.get(anchor_ep.session_id)
+            if not seq:
+                continue
+            pos = next((i for i, e in enumerate(seq) if e.chunk_id == anchor_ep.chunk_id), None)
+            if pos is None:
+                continue
+            lo = max(0, pos - window)
+            hi = min(len(seq) - 1, pos + window)
+            for idx in range(lo, hi + 1):
+                if idx == pos:
+                    continue
+                nb = seq[idx]
+                if nb.chunk_id in excluded or nb.chunk_id in seen_neighbors:
+                    continue
+                seen_neighbors.add(nb.chunk_id)
+                out.append((nb, round(anchor_score * 0.85, 4), anchor_ep.chunk_id))
+        return out
 
     # ── Layer 2: Structured Memory Items ──
 
