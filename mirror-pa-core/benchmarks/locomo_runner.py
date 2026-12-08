@@ -37,6 +37,7 @@ import re
 import shutil
 import sqlite3
 import string
+import subprocess
 import sys
 import tempfile
 import threading
@@ -730,6 +731,76 @@ def classify_failure(rec: dict[str, Any], mode: str) -> str:
         return ""
 
 
+def _mcnemar_exact_p(pa_only: int, rag_only: int) -> float:
+    n = pa_only + rag_only
+    if n == 0:
+        return 1.0
+    k = min(pa_only, rag_only)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2 ** n)
+    return round(min(1.0, 2.0 * tail), 6)
+
+
+def compute_paired_significance(
+    pa_records: list[dict[str, Any]],
+    rag_records: list[dict[str, Any]],
+    mode: str,
+) -> dict[str, Any]:
+    """Compute exact two-sided McNemar contingency tables between mirror-pa-core and Pure-RAG."""
+    metric_key = "judge_correct" if mode == "full" else "any_hit"
+
+    def _pair_stats(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any]:
+        both_ok = pa_only = rag_only = both_no = 0
+        for p_rec, r_rec in pairs:
+            p_ok = float(p_rec.get(metric_key, 0.0)) >= 1.0
+            r_ok = float(r_rec.get(metric_key, 0.0)) >= 1.0
+            if p_ok and r_ok:
+                both_ok += 1
+            elif p_ok and not r_ok:
+                pa_only += 1
+            elif not p_ok and r_ok:
+                rag_only += 1
+            else:
+                both_no += 1
+        n = both_ok + pa_only + rag_only + both_no
+        return {
+            "n": n,
+            "metric": metric_key,
+            "both_ok": both_ok,
+            "pa_only": pa_only,
+            "rag_only": rag_only,
+            "both_no": both_no,
+            "delta": round((pa_only - rag_only) / n, 4) if n else 0.0,
+            "mcnemar_p": _mcnemar_exact_p(pa_only, rag_only),
+        }
+
+    paired = list(zip(pa_records, rag_records))
+    out: dict[str, Any] = {
+        "overall_all": _pair_stats(paired),
+        "overall_non_adv": _pair_stats([(p, r) for p, r in paired if p["category"] != 5]),
+        "by_category": {},
+    }
+    for cat_id in sorted(CATEGORY_NAMES):
+        cname = CATEGORY_NAMES[cat_id]
+        sub = [(p, r) for p, r in paired if p["category"] == cat_id]
+        if sub:
+            out["by_category"][cname] = _pair_stats(sub)
+    return out
+
+
+def _detect_git_commit() -> str:
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(PKG_ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=True,
+        )
+        return res.stdout.strip()
+    except Exception:
+        return "unknown"
+
+
 def render_markdown_report(report: dict[str, Any]) -> str:
     meta = report["meta"]
     mode = meta["mode"]
@@ -789,7 +860,26 @@ def render_markdown_report(report: dict[str, Any]) -> str:
 
     lines.extend([
         "",
-        "## 3. Funnel Failure Attribution (`mirror-pa-core`)",
+        "## 3. Paired Significance (Exact Two-Sided McNemar Test)",
+        "",
+        "| Slice | N | Both OK | PA Only | RAG Only | Both Wrong | Delta | Exact p-value |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
+    ])
+    sig = report.get("paired_significance") or {}
+    for label, row in [
+        ("overall_all", sig.get("overall_all")),
+        ("overall_non_adv", sig.get("overall_non_adv")),
+        *[(c, (sig.get("by_category") or {}).get(c)) for c in ("single_hop", "temporal", "multi_hop", "open_domain", "adversarial")],
+    ]:
+        if row and row.get("n"):
+            lines.append(
+                f"| `{label}` | {row['n']} | {row['both_ok']} | {row['pa_only']} | {row['rag_only']} "
+                f"| {row['both_no']} | {row['delta']:+.1%} | {row['mcnemar_p']:.4f} |"
+            )
+
+    lines.extend([
+        "",
+        "## 4. Funnel Failure Attribution (`mirror-pa-core`)",
         "",
     ])
     for bucket, cnt in sorted(pa["failure_attribution"].items(), key=lambda kv: -kv[1]):
@@ -799,7 +889,7 @@ def render_markdown_report(report: dict[str, Any]) -> str:
 
     lines.extend([
         "",
-        "## 4. Storage & Ingest Telemetry",
+        "## 5. Storage & Ingest Telemetry",
         "",
         f"- Ingest wall time (`mirror-pa-core`): **{report['telemetry']['pa_ingest_sec']}s**",
         f"- Consolidation wall time: **{report['telemetry']['pa_consolidate_sec']}s** | Active structured items: **{report['telemetry'].get('pa_active_items_total', 0)}**",
@@ -1061,9 +1151,36 @@ def run_locomo_benchmark(
         if r["failure_bucket"]
     ][:20]
 
+    per_qa_paired = [
+        {
+            "sample_id": p["sample_id"],
+            "qa_idx": p["qa_idx"],
+            "category": p["category_name"],
+            "pa_any_hit": p["any_hit"],
+            "rag_any_hit": r["any_hit"],
+            "pa_full_recall": p["full_recall"],
+            "rag_full_recall": r["full_recall"],
+            **(
+                {
+                    "pa_judge": p.get("judge_correct", 0.0),
+                    "rag_judge": r.get("judge_correct", 0.0),
+                    "pa_f1": p.get("token_f1", 0.0),
+                    "rag_f1": r.get("token_f1", 0.0),
+                }
+                if mode == "full"
+                else {}
+            ),
+        }
+        for p, r in zip(pa_records, rag_records)
+    ]
+
     report = {
         "meta": {
             "timestamp": datetime.now(timezone.utc).isoformat(),
+            "git_commit": _detect_git_commit(),
+            "python_version": sys.version.split()[0],
+            "qa_prompt_sha256": hashlib.sha256(QA_SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16],
+            "judge_prompt_sha256": hashlib.sha256(JUDGE_SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16],
             "mode": mode,
             "top_k": top_k,
             "rag_top_k": eff_rag_k,
@@ -1089,7 +1206,9 @@ def run_locomo_benchmark(
             "mirror_pa_core": aggregate_records(pa_records, mode),
             "pure_rag": aggregate_records(rag_records, mode),
         },
+        "paired_significance": compute_paired_significance(pa_records, rag_records, mode),
         "failure_samples": missed_samples,
+        "per_qa_paired": per_qa_paired,
     }
 
     report_dir.mkdir(parents=True, exist_ok=True)
