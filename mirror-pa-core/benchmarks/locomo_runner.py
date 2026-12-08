@@ -39,9 +39,11 @@ import sqlite3
 import string
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -275,12 +277,14 @@ def is_abstention(answer: str) -> bool:
 # ── Persistent SQLite Cache (Embeddings + LLM Answers + Judge Verdicts) ──
 
 class BenchmarkCache:
-    """Zero-waste SQLite checkpoint & cache for embeddings, QA answers, and judge verdicts."""
+    """Thread-safe zero-waste SQLite checkpoint & cache for embeddings, QA answers, and judge verdicts."""
 
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(db_path), timeout=30.0)
+        self.lock = threading.RLock()
+        self.conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
         self.conn.execute("PRAGMA journal_mode=WAL;")
+        self.conn.execute("PRAGMA busy_timeout=10000;")
         self.conn.execute(
             """
             CREATE TABLE IF NOT EXISTS emb_cache (
@@ -304,68 +308,103 @@ class BenchmarkCache:
         self.conn.commit()
 
     def close(self) -> None:
-        self.conn.close()
+        with self.lock:
+            self.conn.close()
 
     @staticmethod
     def _hash(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     def get_embedding(self, sig: str, text_type: str, text: str) -> Optional[list[float]]:
-        row = self.conn.execute(
-            "SELECT vec_json FROM emb_cache WHERE sig = ? AND text_type = ? AND text_hash = ?",
-            (sig, text_type, self._hash(text)),
-        ).fetchone()
-        return json.loads(row[0]) if row else None
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT vec_json FROM emb_cache WHERE sig = ? AND text_type = ? AND text_hash = ?",
+                (sig, text_type, self._hash(text)),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
 
     def put_embeddings(self, sig: str, text_type: str, pairs: list[tuple[str, list[float]]]) -> None:
-        with self.conn:
-            self.conn.executemany(
-                "INSERT OR REPLACE INTO emb_cache (sig, text_type, text_hash, vec_json) VALUES (?, ?, ?, ?)",
-                [(sig, text_type, self._hash(t), json.dumps(v)) for t, v in pairs],
-            )
+        with self.lock:
+            with self.conn:
+                self.conn.executemany(
+                    "INSERT OR REPLACE INTO emb_cache (sig, text_type, text_hash, vec_json) VALUES (?, ?, ?, ?)",
+                    [(sig, text_type, self._hash(t), json.dumps(v)) for t, v in pairs],
+                )
 
     def get_qa(self, key: str) -> Optional[dict]:
-        row = self.conn.execute("SELECT payload_json FROM qa_cache WHERE cache_key = ?", (key,)).fetchone()
-        return json.loads(row[0]) if row else None
+        with self.lock:
+            row = self.conn.execute("SELECT payload_json FROM qa_cache WHERE cache_key = ?", (key,)).fetchone()
+            return json.loads(row[0]) if row else None
 
     def put_qa(self, key: str, payload: dict) -> None:
-        with self.conn:
-            self.conn.execute(
-                "INSERT OR REPLACE INTO qa_cache (cache_key, payload_json, created_at) VALUES (?, ?, ?)",
-                (key, json.dumps(payload, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
-            )
+        with self.lock:
+            with self.conn:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO qa_cache (cache_key, payload_json, created_at) VALUES (?, ?, ?)",
+                    (key, json.dumps(payload, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+                )
 
 
 class CachedEmbedder:
-    """Wraps EmbeddingClient with SQLite disk cache + batched pre-embedding so re-runs cost $0."""
+    """Thread-safe EmbeddingClient wrapper with SQLite disk cache + parallel batched pre-warming."""
 
-    def __init__(self, client: EmbeddingClient, cache: BenchmarkCache):
+    def __init__(self, client: EmbeddingClient, cache: BenchmarkCache, *, max_workers: int = 4):
         self.client = client
         self.cache = cache
         self.sig = client.signature()
+        self.max_workers = max(1, min(max_workers, 6))
+        self.lock = threading.Lock()
         self.api_calls = 0
         self.cache_hits = 0
 
-    def embed_batch(self, texts: list[str], *, text_type: str = "document") -> list[list[float]]:
+    def embed_batch(self, texts: list[str], *, text_type: str = "document", batch_size: int = 10) -> list[list[float]]:
+        if not texts:
+            return []
         results: list[Optional[list[float]]] = [None] * len(texts)
-        missing_idx: list[int] = []
-        missing_texts: list[str] = []
+        missing_by_text: dict[str, list[int]] = {}
+        hits = 0
         for i, t in enumerate(texts):
             hit = self.cache.get_embedding(self.sig, text_type, t)
             if hit is not None:
                 results[i] = hit
-                self.cache_hits += 1
+                hits += 1
             else:
-                missing_idx.append(i)
-                missing_texts.append(t)
-        if missing_texts:
-            vecs = self.client.embed_batch(missing_texts, text_type=text_type)
-            self.api_calls += max(1, math.ceil(len(missing_texts) / 10))
-            to_save: list[tuple[str, list[float]]] = []
-            for idx, txt, vec in zip(missing_idx, missing_texts, vecs):
-                results[idx] = vec
-                to_save.append((txt, vec))
-            self.cache.put_embeddings(self.sig, text_type, to_save)
+                missing_by_text.setdefault(t, []).append(i)
+        if hits:
+            with self.lock:
+                self.cache_hits += hits
+
+        if missing_by_text:
+            unique_missing = list(missing_by_text.keys())
+            chunks = [unique_missing[i : i + batch_size] for i in range(0, len(unique_missing), batch_size)]
+
+            def _run_chunk(chunk: list[str]) -> list[tuple[str, list[float]]]:
+                last_err: Optional[Exception] = None
+                for attempt in range(3):
+                    try:
+                        vecs = self.client.embed_batch(chunk, text_type=text_type)
+                        return list(zip(chunk, vecs))
+                    except Exception as exc:
+                        last_err = exc
+                        time.sleep(1.0 * (attempt + 1))
+                raise RuntimeError(f"Embedding batch failed: {last_err}")
+
+            fetched: list[tuple[str, list[float]]] = []
+            if len(chunks) == 1 or self.max_workers <= 1:
+                for ch in chunks:
+                    fetched.extend(_run_chunk(ch))
+            else:
+                with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
+                    futs = [pool.submit(_run_chunk, ch) for ch in chunks]
+                    for fut in as_completed(futs):
+                        fetched.extend(fut.result())
+
+            with self.lock:
+                self.api_calls += len(chunks)
+            self.cache.put_embeddings(self.sig, text_type, fetched)
+            for txt, vec in fetched:
+                for idx in missing_by_text[txt]:
+                    results[idx] = vec
         return [r for r in results if r is not None]
 
     def __call__(self, text: str, *, text_type: str = "document") -> list[float]:
@@ -497,12 +536,12 @@ def answer_and_judge(
     sample_id: str,
     qa: LoCoMoQA,
     context: str,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], bool]:
     ctx_hash = hashlib.sha256(context.encode("utf-8")).hexdigest()[:16]
     ckey = f"{run_sig}|{system_name}|{sample_id}|{qa.qa_idx}|{ctx_hash}"
     cached = cache.get_qa(ckey)
     if cached is not None:
-        return cached
+        return cached, True
 
     ans_msgs = [
         {"role": "system", "content": QA_SYSTEM_PROMPT},
@@ -556,7 +595,7 @@ def answer_and_judge(
         "judge_reason": reason,
     }
     cache.put_qa(ckey, out)
-    return out
+    return out, False
 
 
 # ── Core Evaluation Engine ──
@@ -759,48 +798,62 @@ def run_locomo_benchmark(
     rag_top_k: Optional[int] = None,
     consolidate: str = "none",
     use_embedding: bool = False,
+    workers: int = 8,
+    progress: bool = True,
     limit_convs: Optional[int] = None,
     limit_qas: Optional[int] = None,
     tag: str = "",
+    llm_client_override: Optional[LLMClient] = None,
+    embedding_client_override: Optional[EmbeddingClient] = None,
 ) -> dict[str, Any]:
     ensure_locomo_dataset(data_path)
     convs = load_locomo(data_path)
     if limit_convs is not None:
         convs = convs[:limit_convs]
 
+    workers = max(1, int(workers))
     cache = BenchmarkCache(cache_path)
     cached_emb: Optional[CachedEmbedder] = None
     emb_sig = "offline-fts5-only"
-    if use_embedding:
-        emb_cfg = EmbeddingConfig.from_env()
-        emb_client = EmbeddingClient(emb_cfg)
+    if use_embedding or embedding_client_override is not None:
+        emb_client = embedding_client_override or EmbeddingClient(EmbeddingConfig.from_env())
         if not emb_client.is_active():
             raise RuntimeError(
                 "--use-embedding requires MEMORY_EMBEDDING_API_KEY (or DASHSCOPE_API_KEY) to be set in environment."
             )
-        cached_emb = CachedEmbedder(emb_client, cache)
+        cached_emb = CachedEmbedder(emb_client, cache, max_workers=min(workers, 4))
         emb_sig = cached_emb.sig
 
-    llm_client: Optional[LLMClient] = None
+    llm_client: Optional[LLMClient] = llm_client_override
     llm_model = "none"
     if mode == "full" or consolidate == "online":
-        llm_cfg = LLMConfig.from_env()
-        llm_client = LLMClient(llm_cfg)
-        if llm_client.resolved_mode() == "offline":
-            raise RuntimeError(
-                f"--mode {mode} / --consolidate {consolidate} requires MEMORY_LLM_API_KEY (or OPENAI_API_KEY / OPENCODE_API_KEY)."
-            )
-        llm_model = f"{llm_cfg.model}@{llm_cfg.base_url}"
+        if llm_client is None:
+            llm_cfg = LLMConfig.from_env()
+            llm_client = LLMClient(llm_cfg)
+            if llm_client.resolved_mode() == "offline":
+                raise RuntimeError(
+                    f"--mode {mode} / --consolidate {consolidate} requires MEMORY_LLM_API_KEY (or OPENAI_API_KEY / OPENCODE_API_KEY)."
+                )
+            llm_model = f"{llm_cfg.model}@{llm_cfg.base_url}"
+        else:
+            llm_model = f"{llm_client.config.model}@{llm_client.config.base_url}"
 
     eff_rag_k = rag_top_k if rag_top_k is not None else top_k
     run_sig = f"locomo|k={top_k}|rk={eff_rag_k}|cons={consolidate}|emb={emb_sig}|llm={llm_model}"
     tmp_work = Path(tempfile.mkdtemp(prefix="locomo_eval_"))
     pa_records: list[dict[str, Any]] = []
     rag_records: list[dict[str, Any]] = []
+    # Pending LLM jobs: (system_name, record_ref, sample_id, qa_obj, context_str)
+    llm_jobs: list[tuple[str, dict[str, Any], str, LoCoMoQA, str]] = []
     pa_ingest_sec = 0.0
     pa_cons_sec = 0.0
     pa_total_db_mb = 0.0
+    qa_cache_hits = 0
     turns_total = 0
+
+    def _log(msg: str) -> None:
+        if progress:
+            print(msg, file=sys.stderr, flush=True)
 
     try:
         hub = MemoryHub(
@@ -810,16 +863,16 @@ def run_locomo_benchmark(
             embedding_client=None,
         )
         try:
-            for conv in convs:
+            for idx_c, conv in enumerate(convs, start=1):
                 turns_total += len(conv.turns)
+                qas = conv.qas[:limit_qas] if limit_qas is not None else conv.qas
                 sp = hub.space(conv.sample_id, profile="general")
                 if cached_emb is not None:
                     sp.store.embedder = cached_emb
                     sp.store.embedding_sig = cached_emb.sig
-
-                # Pre-warm batched embeddings once for both systems (massive speedup + shared cache)
-                if cached_emb is not None:
+                    # Pre-warm BOTH turns (document) AND questions (query) in parallel batches!
                     cached_emb.embed_batch([t.formatted for t in conv.turns], text_type="document")
+                    cached_emb.embed_batch([qa.question for qa in qas], text_type="query")
 
                 t0 = time.perf_counter()
                 for t in conv.turns:
@@ -843,7 +896,6 @@ def run_locomo_benchmark(
                 rag = PureRAGBaseline(tmp_work / f"rag_{conv.sample_id}.db", embedder=cached_emb)
                 rag.index_turns(conv.turns)
 
-                qas = conv.qas[:limit_qas] if limit_qas is not None else conv.qas
                 for qa in qas:
                     # 1) mirror-pa-core
                     tq = time.perf_counter()
@@ -864,19 +916,11 @@ def run_locomo_benchmark(
                         "latency_ms": round(pa_lat, 2),
                         **pa_m,
                     }
-                    if mode == "full" and llm_client is not None:
-                        qa_out = answer_and_judge(
-                            llm_client,
-                            cache,
-                            run_sig=run_sig,
-                            system_name="mirror_pa_core",
-                            sample_id=conv.sample_id,
-                            qa=qa,
-                            context=pkt.rendered_context,
-                        )
-                        pa_rec.update(qa_out)
-                    pa_rec["failure_bucket"] = classify_failure(pa_rec, mode)
                     pa_records.append(pa_rec)
+                    if mode == "full" and llm_client is not None:
+                        llm_jobs.append(("mirror_pa_core", pa_rec, conv.sample_id, qa, pkt.rendered_context))
+                    else:
+                        pa_rec["failure_bucket"] = classify_failure(pa_rec, mode)
 
                     # 2) Pure-RAG baseline
                     tr = time.perf_counter()
@@ -897,21 +941,53 @@ def run_locomo_benchmark(
                         "latency_ms": round(rag_lat, 2),
                         **rag_m,
                     }
-                    if mode == "full" and llm_client is not None:
-                        qa_out = answer_and_judge(
-                            llm_client,
-                            cache,
-                            run_sig=run_sig,
-                            system_name="pure_rag",
-                            sample_id=conv.sample_id,
-                            qa=qa,
-                            context=rag_ctx,
-                        )
-                        rag_rec.update(qa_out)
-                    rag_rec["failure_bucket"] = classify_failure(rag_rec, mode)
                     rag_records.append(rag_rec)
+                    if mode == "full" and llm_client is not None:
+                        llm_jobs.append(("pure_rag", rag_rec, conv.sample_id, qa, rag_ctx))
+                    else:
+                        rag_rec["failure_bucket"] = classify_failure(rag_rec, mode)
 
                 rag.close()
+                _log(f"[LoCoMo] Retrieval {idx_c}/{len(convs)} ({conv.sample_id}): {len(conv.turns)} turns, {len(qas)} QAs")
+
+            # Phase 2: Concurrent LLM Answering + Judge Scoring with live progress & ETA
+            if mode == "full" and llm_client is not None and llm_jobs:
+                total_jobs = len(llm_jobs)
+                done_jobs = 0
+                t_llm_start = time.perf_counter()
+                _log(f"[LoCoMo] Starting QA + Judge phase: {total_jobs} jobs across {workers} workers...")
+
+                def _exec_job(job: tuple[str, dict[str, Any], str, LoCoMoQA, str]) -> tuple[dict[str, Any], dict[str, Any], bool]:
+                    sys_name, rec, sid, qa_obj, ctx = job
+                    qa_out, hit = answer_and_judge(
+                        llm_client,
+                        cache,
+                        run_sig=run_sig,
+                        system_name=sys_name,
+                        sample_id=sid,
+                        qa=qa_obj,
+                        context=ctx,
+                    )
+                    return rec, qa_out, hit
+
+                step_report = max(1, min(50, total_jobs // 10 or 1))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    futs = [pool.submit(_exec_job, j) for j in llm_jobs]
+                    for fut in as_completed(futs):
+                        rec, qa_out, hit = fut.result()
+                        rec.update(qa_out)
+                        rec["failure_bucket"] = classify_failure(rec, mode)
+                        done_jobs += 1
+                        if hit:
+                            qa_cache_hits += 1
+                        if done_jobs % step_report == 0 or done_jobs == total_jobs:
+                            elapsed = time.perf_counter() - t_llm_start
+                            rate = done_jobs / max(elapsed, 1e-6)
+                            eta = (total_jobs - done_jobs) / max(rate, 1e-6)
+                            _log(
+                                f"[LoCoMo] QA+Judge {done_jobs}/{total_jobs} ({100.0 * done_jobs / total_jobs:.1f}%) "
+                                f"| elapsed {elapsed:.1f}s | ETA {eta:.0f}s | cache_hits={qa_cache_hits}"
+                            )
         finally:
             hub.close()
     finally:
@@ -951,6 +1027,8 @@ def run_locomo_benchmark(
             "pa_total_db_mb": round(pa_total_db_mb, 3),
             "emb_api_calls": cached_emb.api_calls if cached_emb else 0,
             "emb_cache_hits": cached_emb.cache_hits if cached_emb else 0,
+            "qa_cache_hits": qa_cache_hits,
+            "workers": workers,
         },
         "systems": {
             "mirror_pa_core": aggregate_records(pa_records, mode),
@@ -980,6 +1058,8 @@ def main() -> None:
     parser.add_argument("--rag-top-k", type=int, default=None, help="Override Pure-RAG top_k (e.g. for same-budget comparison)")
     parser.add_argument("--consolidate", choices=("none", "offline", "online"), default="none")
     parser.add_argument("--use-embedding", action="store_true")
+    parser.add_argument("--workers", type=int, default=8, help="Concurrent worker threads for LLM/Embedding calls")
+    parser.add_argument("--quiet", action="store_true", help="Suppress stderr progress logs")
     parser.add_argument("--limit-convs", type=int, default=None)
     parser.add_argument("--limit-qas", type=int, default=None)
     parser.add_argument("--tag", default="")
@@ -994,6 +1074,8 @@ def main() -> None:
         rag_top_k=args.rag_top_k,
         consolidate=args.consolidate,
         use_embedding=args.use_embedding,
+        workers=args.workers,
+        progress=not args.quiet,
         limit_convs=args.limit_convs,
         limit_qas=args.limit_qas,
         tag=args.tag,
