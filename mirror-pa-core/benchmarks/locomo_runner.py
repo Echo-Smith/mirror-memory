@@ -346,6 +346,14 @@ class BenchmarkCache:
             row = self.conn.execute("SELECT payload_json FROM qa_cache WHERE cache_key = ?", (key,)).fetchone()
             return json.loads(row[0]) if row else None
 
+    def get_qa_by_suffix(self, suffix: str) -> Optional[dict]:
+        with self.lock:
+            row = self.conn.execute(
+                "SELECT payload_json FROM qa_cache WHERE cache_key LIKE ? LIMIT 1",
+                (f"%{suffix}",),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
+
     def put_qa(self, key: str, payload: dict) -> None:
         with self.lock:
             with self.conn:
@@ -563,6 +571,10 @@ def answer_and_judge(
     ctx_hash = hashlib.sha256(context.encode("utf-8")).hexdigest()[:16]
     ckey = f"{run_sig}|{system_name}|{sample_id}|{qa.qa_idx}|{ctx_hash}"
     cached = cache.get_qa(ckey)
+    if cached is None and system_name == "pure_rag":
+        llm_part = next((p for p in run_sig.split("|") if p.startswith("llm=")), "")
+        if llm_part:
+            cached = cache.get_qa_by_suffix(f"|{llm_part}|pure_rag|{sample_id}|{qa.qa_idx}|{ctx_hash}")
     if cached is not None:
         return cached, True
 
