@@ -947,6 +947,12 @@ def run_locomo_benchmark(
                     f"--mode {mode} / --consolidate {consolidate} requires MEMORY_LLM_API_KEY (or OPENAI_API_KEY / OPENCODE_API_KEY)."
                 )
             llm_model = f"{llm_cfg.model}@{llm_cfg.base_url}"
+            preflight = llm_client.test_connection()
+            if not preflight.get("ok"):
+                raise RuntimeError(
+                    f"LLM preflight check failed for {llm_model}: {preflight.get('error')}\n"
+                    f"Aborting immediately so you do not waste time on a broken endpoint/model."
+                )
         else:
             llm_model = f"{llm_client.config.model}@{llm_client.config.base_url}"
 
@@ -1192,6 +1198,8 @@ def run_locomo_benchmark(
                             qa_cache_hits += 1
                         if err:
                             qa_errors += 1
+                            if qa_errors <= 3:
+                                _log(f"[LoCoMo] ERROR #{qa_errors}: {err}")
                         if done_jobs % step_report == 0 or done_jobs == total_jobs:
                             elapsed = time.perf_counter() - t_llm_start
                             rate = done_jobs / max(elapsed, 1e-6)
