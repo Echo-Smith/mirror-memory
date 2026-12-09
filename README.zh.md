@@ -76,6 +76,12 @@ PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 
 - **10 段独立对话中赢下 9 段**；全量 SQLite 体积仅 **37.4 MB**（纯 L1 为 `27.3 MB`），在线检索延迟 **p95 69.2 ms**（纯 L1 为 `14.0 ms`）。
 
+### 第二权威公开集：LongMemEval-S（分层 101 题 / 49,792 轮三档消融）
+
+在官方 LongMemEval-S 确定性 20% 分层抽样（`seed=42`，同模型同向量、零调参；报告：[完整双层 L1+L2](./mirror-pa-core/benchmarks/reports/longmemeval_strat100_emb_online.md) · [纯 L1 消融](./mirror-pa-core/benchmarks/reports/longmemeval_strat100_emb_none.md)）上：
+- **Layer 2 睡眠巩固净增益（`L2 vs L1`）**：非拒答 **`72.6% → 82.1%`（+9.5 pp，McNemar `p = 0.012`）**、总体 **`74.3% → 83.2%`（+8.9 pp，`p = 0.012`）**，跨数据集高度一致地复现了 LoCoMo 的 `+9.6 pp` 巩固增益；
+- **总体对比 `Pure-RAG@15`**：在**片段数少 25%（`11.15` vs `14.93`）**的前提下以 **`83.2%`** 反超 `82.2%`，其中 `knowledge-update`（16/16）、`single-session-user`（14/14）、`single-session-assistant`（11/11）、`abstention`（6/6）均达 **`100.0%`**，`temporal-reasoning` 达 **`88.9%`**（+3.7 pp vs RAG），`single-session-preference` 达 **`66.7%`**（+16.7 pp vs RAG）。
+
 ---
 
 ## 研究原型：`mirror-prototype`

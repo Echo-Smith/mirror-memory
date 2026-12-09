@@ -97,3 +97,7 @@ Full 3-tier official LoCoMo ablation (**10 conversations / 5,882 turns / 1,986 Q
 - **Overall All (N=1,986)**: `Pure-RAG@15` 70.7% → `PA-L1 Only` 71.6% → **`PA Full (L1+L2)` 78.4%** (**+7.7 pp**, `p = 6.39 × 10⁻¹⁸`)
 - **`single_hop`**: 76.0% → 80.1% (`p = 0.0013`) → **87.4%** (**+11.4 pp**) · **`multi_hop`**: 37.2% → 33.7% → **54.6%** (**+20.9 pp** from L2, `p = 4.63 × 10⁻¹¹`) · **`adversarial`**: 87.4% / **88.1%** / 85.7% (n.s.)
 - **9/10** conversations won · **37.4 MB** total SQLite · **p95 69.2 ms** online recall.
+
+Stratified **LongMemEval-S** 3-tier ablation (**101 QAs / 49,792 turns**, `seed=42`, zero tuning — [L1+L2](./benchmarks/reports/longmemeval_strat100_emb_online.md) · [L1-only](./benchmarks/reports/longmemeval_strat100_emb_none.md)):
+- **Layer 2 Consolidation Gain (`L2 vs L1`)**: **+9.5 pp** non-abs (`72.6% → 82.1%`, `p = 0.012`), **+8.9 pp** overall (`74.3% → 83.2%`, `p = 0.012`)
+- **Overall vs `Pure-RAG@15`**: **83.2%** vs 82.2% using **25% fewer chunks** (`11.15` vs `14.93`); **100.0%** on `knowledge-update`, `single-session-user`, `single-session-assistant`, and `abstention`; **88.9%** on `temporal-reasoning`.

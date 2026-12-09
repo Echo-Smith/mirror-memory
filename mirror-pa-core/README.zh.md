@@ -97,3 +97,7 @@ PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 - **全量总分（N=1,986）**：`Pure-RAG@15` 70.7% → `PA-L1 Only` 71.6% → **`PA Full (L1+L2)` 78.4%**（**+7.7 pp**, `p = 6.39 × 10⁻¹⁸`）
 - **`single_hop`**：76.0% → 80.1%（`p = 0.0013`）→ **87.4%**（**+11.4 pp**） · **`multi_hop`**：37.2% → 33.7% → **54.6%**（L2 净增 **+20.9 pp**, `p = 4.63 × 10⁻¹¹`） · **`adversarial`**：87.4% / **88.1%** / 85.7%（无显著差异）
 - **9/10** 对话胜出 · 全库 **37.4 MB** · 在线召回 **p95 69.2 ms**。
+
+**LongMemEval-S** 分层三档消融（**101 题 / 49,792 轮**，`seed=42`，零调参；报告：[L1+L2](./benchmarks/reports/longmemeval_strat100_emb_online.md) · [纯 L1](./benchmarks/reports/longmemeval_strat100_emb_none.md)）：
+- **Layer 2 睡眠巩固净增益（`L2 vs L1`）**：非拒答 **+9.5 pp**（`72.6% → 82.1%`, `p = 0.012`）、总体 **+8.9 pp**（`74.3% → 83.2%`, `p = 0.012`）
+- **总体对比 `Pure-RAG@15`**：**83.2%** vs 82.2%（少用 **25%** 片段：`11.15` vs `14.93`）；`knowledge-update`、`single-session-user`、`single-session-assistant`、`abstention` 均达 **100.0%**，`temporal-reasoning` 达 **88.9%**。

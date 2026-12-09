@@ -76,6 +76,12 @@ Full 3-tier ablation on all **10 official LoCoMo conversations** (5,882 turns, 1
 
 - Wins on **9 / 10** conversations; total SQLite footprint **37.4 MB** (`27.3 MB` L1-only); online recall latency **p95 69.2 ms** (`14.0 ms` L1-only).
 
+### Second Public Benchmark: LongMemEval-S (Stratified 101 QAs, 49,792 turns)
+
+Reproducible 3-tier ablation on deterministic 20% stratified LongMemEval-S (`seed=42`, same model & embeddings, zero tuning; [L1+L2 report](./mirror-pa-core/benchmarks/reports/longmemeval_strat100_emb_online.md) · [L1-only report](./mirror-pa-core/benchmarks/reports/longmemeval_strat100_emb_none.md)):
+- **Layer 2 Sleep Consolidation Gain (`L2 vs L1`)**: **+9.5 pp** on non-abstention (**72.6% → 82.1%**, McNemar `p = 0.012`) and **+8.9 pp** overall (**74.3% → 83.2%**, `p = 0.012`) — replicating the exact **+9.6 pp** Layer 2 gain observed on LoCoMo!
+- **Overall vs `Pure-RAG@15`**: **83.2%** vs 82.2% (**+1.0 pp**) while using **25% fewer chunks** (`11.15` vs `14.93`), achieving **100.0%** on `knowledge-update` (16/16), **100.0%** on `single-session-user` (14/14), **100.0%** on `single-session-assistant` (11/11), **100.0%** on `abstention` (6/6), **88.9%** on `temporal-reasoning` (+3.7 pp vs RAG), and **66.7%** on `single-session-preference` (+16.7 pp vs RAG).
+
 ---
 
 ## Research Prototype: `mirror-prototype`
