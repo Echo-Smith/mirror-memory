@@ -379,14 +379,19 @@ class BenchmarkCache:
 class CachedEmbedder:
     """Thread-safe EmbeddingClient wrapper with SQLite disk cache + parallel batched pre-warming."""
 
-    def __init__(self, client: EmbeddingClient, cache: BenchmarkCache, *, max_workers: int = 4):
+    def __init__(self, client: EmbeddingClient, cache: BenchmarkCache, *, max_workers: int = 4, max_text_chars: int = 0):
         self.client = client
         self.cache = cache
         self.sig = client.signature()
         self.max_workers = max(1, min(max_workers, 6))
+        self.max_text_chars = max(0, int(max_text_chars))
         self.lock = threading.Lock()
         self.api_calls = 0
         self.cache_hits = 0
+
+    def _norm(self, text: str) -> str:
+        s = text.strip() or " "
+        return s[: self.max_text_chars] if (self.max_text_chars and len(s) > self.max_text_chars) else s
 
     def embed_batch(self, texts: list[str], *, text_type: str = "document", batch_size: int = 10) -> list[list[float]]:
         if not texts:
@@ -394,7 +399,8 @@ class CachedEmbedder:
         results: list[Optional[list[float]]] = [None] * len(texts)
         missing_by_text: dict[str, list[int]] = {}
         hits = 0
-        for i, t in enumerate(texts):
+        for i, raw_t in enumerate(texts):
+            t = self._norm(raw_t)
             hit = self.cache.get_embedding(self.sig, text_type, t)
             if hit is not None:
                 results[i] = hit
