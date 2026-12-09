@@ -1,0 +1,101 @@
+{
+  "meta": {
+    "timestamp": "2026-12-09T09:31:47.687417+00:00",
+    "git_commit": "c4929e5",
+    "source_model": "deepseek-v4.1-flash-1017-direct",
+    "judge_model": "qwen3.8-flash",
+    "locomo_n": 200,
+    "seed": 42,
+    "total_verdicts": 882,
+    "cache_hits": 0,
+    "errors": 0
+  },
+  "datasets": {
+    "locomo": {
+      "count": 200,
+      "overall_raw_agreement": 0.985,
+      "overall_cohens_kappa": 0.9636,
+      "self_preference_bias_pa_minus_rag": 0.0,
+      "tiers": {
+        "pure_rag": {
+          "orig_acc": 0.68,
+          "indep_acc": 0.69,
+          "orig_minus_indep": -0.01,
+          "raw_agreement": 0.99,
+          "cohens_kappa": 0.9768
+        },
+        "pa_l1": {
+          "orig_acc": 0.68,
+          "indep_acc": 0.675,
+          "orig_minus_indep": 0.005,
+          "raw_agreement": 0.985,
+          "cohens_kappa": 0.9657
+        },
+        "pa_full": {
+          "orig_acc": 0.76,
+          "indep_acc": 0.77,
+          "orig_minus_indep": -0.01,
+          "raw_agreement": 0.98,
+          "cohens_kappa": 0.9444
+        }
+      },
+      "indep_paired": {
+        "pa_full_vs_pure_rag": {
+          "a_only": 24,
+          "b_only": 8,
+          "delta": 0.08,
+          "mcnemar_p": 0.007000366691499876
+        },
+        "pa_full_vs_pa_l1": {
+          "a_only": 26,
+          "b_only": 7,
+          "delta": 0.095,
+          "mcnemar_p": 0.001318727154284706
+        }
+      }
+    },
+    "longmemeval_s": {
+      "count": 94,
+      "overall_raw_agreement": 0.9787,
+      "overall_cohens_kappa": 0.9357,
+      "self_preference_bias_pa_minus_rag": 0.0,
+      "tiers": {
+        "pure_rag": {
+          "orig_acc": 0.8191,
+          "indep_acc": 0.8085,
+          "orig_minus_indep": 0.0106,
+          "raw_agreement": 0.9894,
+          "cohens_kappa": 0.9649
+        },
+        "pa_l1": {
+          "orig_acc": 0.734,
+          "indep_acc": 0.734,
+          "orig_minus_indep": 0.0,
+          "raw_agreement": 0.9574,
+          "cohens_kappa": 0.891
+        },
+        "pa_full": {
+          "orig_acc": 0.8298,
+          "indep_acc": 0.8191,
+          "orig_minus_indep": 0.0106,
+          "raw_agreement": 0.9894,
+          "cohens_kappa": 0.9633
+        }
+      },
+      "indep_paired": {
+        "pa_full_vs_pure_rag": {
+          "a_only": 5,
+          "b_only": 4,
+          "delta": 0.0106,
+          "mcnemar_p": 0.9999999999999977
+        },
+        "pa_full_vs_pa_l1": {
+          "a_only": 10,
+          "b_only": 2,
+          "delta": 0.0851,
+          "mcnemar_p": 0.03857421875000006
+        }
+      }
+    }
+  }
+}
