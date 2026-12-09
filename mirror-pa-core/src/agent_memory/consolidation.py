@@ -384,8 +384,8 @@ def rule_based_consolidate_episode(
 def _group_session_batches(
     episodes: list[Episode],
     *,
-    max_per_batch: int = 6,
-    max_chars: int = 2000,
+    max_per_batch: int = 12,
+    max_chars: int = 3600,
     max_gap_hours: float = 6.0,
 ) -> list[list[Episode]]:
     batches: list[list[Episode]] = []
@@ -456,7 +456,7 @@ def run_sleep_consolidation(
                 batch_ep = batch[0]
             else:
                 joined = "\n".join(
-                    f"[{ensure_tz(e.started_at).strftime('%Y-%m-%d %H:%M')}] {e.raw_dialogue}"
+                    f"[{ensure_tz(e.started_at).strftime('%Y-%m-%d %H:%M')} | {e.chunk_id}] {e.raw_dialogue}"
                     for e in batch
                 )
                 batch_ep = Episode(
@@ -470,13 +470,17 @@ def run_sleep_consolidation(
                     metadata=dict(batch[-1].metadata),
                 )
             batch_cids = [e.chunk_id for e in batch]
+            batch_cid_set = set(batch_cids)
             candidates = llm_consolidator(batch_ep, snapshot)  # type: ignore[misc]
             for item in candidates:
                 expected_rev = rev_map.get(item.item_id)
                 if expected_rev is None and len(batch_cids) > 1:
-                    for cid in batch_cids:
-                        if cid not in item.evidence_chunks:
-                            item.evidence_chunks.append(cid)
+                    # Only fall back to attaching batch_cids if consolidator did not pinpoint specific turn IDs
+                    valid_specific = [c for c in item.evidence_chunks if c in batch_cid_set]
+                    if not valid_specific:
+                        item.evidence_chunks = list(batch_cids[:3])
+                    else:
+                        item.evidence_chunks = valid_specific
                 if store.upsert_item(item, expected_revision=expected_rev):
                     if expected_rev is not None and len(item.evidence_chunks) > ev_len_map.get(item.item_id, 0):
                         folded_evidence_count += 1

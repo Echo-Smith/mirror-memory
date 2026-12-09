@@ -269,8 +269,53 @@ QUERY_EXPANSION_PROMPT = """你是通用记忆系统的「多视角语义查询�
 """
 
 
+EXPLICIT_BOUNDARY_CUES = (
+    "不想再提", "别再提", "不要再提", "别提", "绝对不要", "严禁", "禁止", "红线", "禁区",
+    "don't mention", "do not mention", "never bring up", "never mention", "stop bringing up",
+    "never modify", "do not touch", "must not", "taboo", "off-limits", "off limits",
+)
+
+
+def _normalize_subject(raw: str) -> str:
+    s = re.sub(r"\s+", " ", (raw or "user").strip())
+    if not s:
+        return "user"
+    low = s.lower()
+    if low == "user":
+        return "user"
+    if low.startswith("user:"):
+        s = "person:" + s.split(":", 1)[1].strip()
+    elif ":" not in s:
+        s = f"person:{s}"
+    prefix, rest = s.split(":", 1)
+    return f"{prefix.strip().lower()}:{rest.strip().lower()}"
+
+
+def _select_relevant_existing(ep_text: str, existing: list[MemoryItem], limit: int = 25) -> list[dict]:
+    from .store import tokenize_for_fts
+
+    active = [it for it in existing if it.status == "active"]
+    if len(active) <= limit:
+        picked = active
+    else:
+        ep_toks = set(t for t in tokenize_for_fts(ep_text).split() if len(t) >= 2)
+        scored: list[tuple[float, int, MemoryItem]] = []
+        for idx, it in enumerate(active):
+            it_toks = set(t for t in tokenize_for_fts(f"{it.subject} {it.topic_key or ''} {it.content}").split() if len(t) >= 2)
+            inter = len(ep_toks & it_toks)
+            ov = inter / max(1, min(len(ep_toks), len(it_toks))) if (ep_toks and it_toks) else 0.0
+            scored.append((ov + 0.01 * min(5, inter), idx, it))
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        picked = [it for _, _, it in scored[:limit]]
+    return [
+        {"item_id": it.item_id, "track": it.track, "subject": it.subject, "topic_key": it.topic_key, "content": it.content}
+        for it in picked
+    ]
+
+
 def build_consolidation_prompt(profile: MemoryProfile) -> str:
     tracks_str = "|".join(profile.track_keys())
+    silent_str = ", ".join(sorted(profile.silent_tracks())) or "(none)"
     affect_rule = (
         "   - **情绪与感受层**：严禁把情绪波动标为 disputed 或 correction！同一主题情绪起伏设 track=\""
         f"{profile.process_track}\"、category=\"transient_mood\"、conflict_action=\"affect_shift\"；反复同向负面情绪设 conflict_action=\"confirm\" 折叠轨迹。\n"
@@ -278,29 +323,32 @@ def build_consolidation_prompt(profile: MemoryProfile) -> str:
         else ""
     )
     return (
-        f"你是通用记忆组件（profile={profile.name}）的「离线睡眠巩固引擎」。\n"
+        f"你是通用记忆组件（profile={profile.name}）的「高密度离线睡眠巩固引擎」。\n"
         f"领域指引：{profile.consolidation_domain_hint}\n\n"
         "严格规则：\n"
         "1. 若新输入仅是纯寒暄/语气词（如“哈哈哈”“okk”“嗨”“thanks”），返回 {\"items\": []}。\n"
-        "2. 严禁编造输入中未出现的事实或精确日期；模糊时间保留原始表达。\n"
-        "3. 保留提到的关键人物/协作者/实体，不要丢弃。\n"
-        "4. 【冲突与演进对齐】先对照 active_memories（含 item_id 与 topic_key）：\n"
-        "   - 任意事实、偏好、数值、金额、进度或计划更新 → conflict_action=\"evolution\"，在 target_item_ids 填入旧 item_id。\n"
-        "   - 用户显式更正口误（如“说错了/纠正/actually I meant”）→ conflict_action=\"correction\"，填入旧 item_id。\n"
-        "   - 同一时间线无过渡的客观事实硬矛盾（如同时声称过敏又爱吃）→ conflict_action=\"disputed\"，填入旧 item_id。\n"
-        "   - 重复确认已有记忆 → conflict_action=\"confirm\"，填入旧 item_id 折叠证据。\n"
+        "2. **高密度原子事实（关键）**：用**与原对话相同的语言**输出简洁、信息密度极高的原子记忆（每条 content 尽量 ≤ 120 字符，严禁冗长复述），保留所有具体人名、地点、物品、数量、职业、爱好与实体关系。\n"
+        "3. **日期锚定与模糊保真**：输入每行带 `[YYYY-MM-DD HH:MM | chunk_id]`。对可精确换算的相对时间（如 yesterday、last Friday、two weeks ago、昨天、上周）务必直接换算成具体 `YYYY-MM-DD` 写入 content；对天然模糊时间（如 last winter、去年冬天、某年夏天）保留原始表达，严禁编造具体日期。\n"
+        f"4. **轨道与禁区铁律**：客观事实、偏好、经历、关系、时间线一律写入公开轨道（`{profile.default_track}` / `{profile.people_track}` / `{profile.timeline_track}`），**严禁把客观事实放进静默轨道（`{silent_str}`）**；仅当用户明确提出禁止提及/红线要求（如 don't mention / never bring up / 别再提 / 禁止）时才可用 `hard_boundary`，普通受伤、过敏或饮食习惯绝非 `hard_boundary`！\n"
+        "5. 【跨会话聚合与冲突演进】先对照 `active_memories`（按相关性召回）：\n"
+        "   - 同一人物/主题补充新细节或新实体（例如增加新爱好、支持者、项目细节）→ `conflict_action=\"confirm\"`，填入 `target_item_ids`，并在 `content` 给出**合并浓缩后的完整一句话**！\n"
+        "   - 事实、偏好、数值、地点或计划发生演进更新 → `conflict_action=\"evolution\"`，填入旧 `item_id`。\n"
+        "   - 用户显式更正口误 → `conflict_action=\"correction\"`，填入旧 `item_id`。\n"
+        "   - 无过渡的客观硬矛盾 → `conflict_action=\"disputed\"`，填入旧 `item_id`。\n"
         f"{affect_rule}"
+        "6. `evidence_chunks` 精准填入支撑该条事实的 1–3 个 `chunk_id`（来自输入方括号内）。\n"
         "仅返回合法 JSON 对象：\n"
         "{\n"
         "  \"items\": [\n"
         "    {\n"
         f"      \"track\": \"{tracks_str}\",\n"
         "      \"category\": \"transient_mood|short_loop|preference|core_identity|hard_boundary\",\n"
-        "      \"subject\": \"user 或 person:xxx / project:xxx\",\n"
-        "      \"content\": \"简洁清晰的描述\",\n"
+        "      \"subject\": \"user 或 person:lowercase_name\",\n"
+        "      \"content\": \"与对话同语言的高密度原子事实（≤120字符，含已换算的YYYY-MM-DD日期）\",\n"
         "      \"event_raw\": \"原始时间表达或 null\",\n"
         "      \"horizon\": \"past_closed|open_loop|upcoming|recurring\",\n"
         "      \"topic_key\": \"优先复用已有 topic_key 或规范键名\",\n"
+        "      \"evidence_chunks\": [\"支撑该条的 chunk_id\"],\n"
         "      \"conflict_action\": \"none|correction|evolution|disputed|confirm|affect_shift\",\n"
         "      \"target_item_ids\": [\"受影响的已有 item_id，无则空数组\"]\n"
         "    }\n"
@@ -472,10 +520,7 @@ class LLMClient:
             if self.resolved_mode() == "offline":
                 return rule_based_consolidate_episode(ep, existing, profile)
             obs = ensure_tz(ep.ended_at)
-            existing_brief = [
-                {"item_id": it.item_id, "track": it.track, "topic_key": it.topic_key, "content": it.content}
-                for it in existing if it.status == "active"
-            ][:18]
+            existing_brief = _select_relevant_existing(ep.raw_dialogue, existing, limit=25)
             user_prompt = json.dumps(
                 {
                     "now_iso": obs.isoformat(),
@@ -488,6 +533,7 @@ class LLMClient:
             try:
                 out = self.chat_completion(
                     [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                    max_tokens=1600,
                     temperature=0.1,
                 )
                 m = re.search(r"\{.*\}", out, flags=re.S)
@@ -502,7 +548,9 @@ class LLMClient:
 
                 results: list[MemoryItem] = []
                 by_id = {it.item_id: it for it in existing}
-                for idx, row in enumerate(rows[:6]):
+                ep_low = ep.raw_dialogue.lower()
+                has_explicit_boundary_cue = any(cue in ep_low for cue in EXPLICIT_BOUNDARY_CUES)
+                for idx, row in enumerate(rows[:10]):
                     track = str(row.get("track") or profile.default_track)
                     if track not in valid_tracks:
                         track = profile.default_track
@@ -510,10 +558,18 @@ class LLMClient:
                     if cat not in profile.half_life_days:
                         cat = "preference"
                     if track in boundary_tracks or cat == "hard_boundary":
-                        track = profile.boundary_track
-                        cat = "hard_boundary"
+                        if has_explicit_boundary_cue:
+                            track = profile.boundary_track
+                            cat = "hard_boundary"
+                        else:
+                            # Guard against LLM false-positive hard_boundary tags on benign facts
+                            track = profile.default_track
+                            cat = "preference"
+                    # Guard against objective facts leaking into silent_only tracks (except affect_awareness moods)
+                    if track in silent_tracks and cat != "transient_mood" and not profile.enable_affect_awareness:
+                        track = profile.default_track
 
-                    row_subject = str(row.get("subject") or "user").strip() or "user"
+                    row_subject = _normalize_subject(str(row.get("subject") or "user"))
                     content = str(row.get("content") or ep.raw_dialogue).strip()
                     ev_raw = row.get("event_raw")
                     fuzzy = parse_fuzzy_time(str(ev_raw or ep.raw_dialogue), obs)
@@ -521,6 +577,10 @@ class LLMClient:
                     conflict_action = str(row.get("conflict_action") or "none")
                     raw_targets = row.get("target_item_ids") or []
                     target_ids = [str(x) for x in raw_targets if isinstance(x, str)] if isinstance(raw_targets, list) else []
+                    raw_ev_chunks = row.get("evidence_chunks") or []
+                    row_ev_chunks = [str(c).strip() for c in raw_ev_chunks if isinstance(c, str) and str(c).strip()] if isinstance(raw_ev_chunks, list) else []
+                    if not row_ev_chunks:
+                        row_ev_chunks = [ep.chunk_id]
 
                     if (track in silent_tracks or cat == "transient_mood") and conflict_action == "disputed":
                         conflict_action = "affect_shift"
@@ -569,8 +629,11 @@ class LLMClient:
                             ]
                         if targets:
                             old = targets[0]
-                            if ep.chunk_id not in old.evidence_chunks:
-                                old.evidence_chunks.append(ep.chunk_id)
+                            for cid in row_ev_chunks:
+                                if cid not in old.evidence_chunks:
+                                    old.evidence_chunks.append(cid)
+                            if content and len(content) >= len(old.content) * 0.75 and old.category != "transient_mood":
+                                old.content = content
                             old.last_confirmed_at = obs
                             old.heat_score = 1.0
                             if old.category == "transient_mood" and len(old.evidence_chunks) >= 2:
@@ -627,7 +690,7 @@ class LLMClient:
                             half_life_days=profile.half_life_days.get(cat, 60.0),
                             heat_score=1.0,
                             last_confirmed_at=obs,
-                            evidence_chunks=[ep.chunk_id],
+                            evidence_chunks=row_ev_chunks,
                             topic_key=topic_key,
                             metadata=dict(ep.metadata),
                         )

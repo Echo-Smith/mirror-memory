@@ -58,7 +58,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from agent_memory.component import MemoryComponent
-from agent_memory.providers import LLMClient, LLMConfig
+from agent_memory.providers import EmbeddingClient, EmbeddingConfig, LLMClient, LLMConfig
 from benchmarks.locomo_runner import (
     BenchmarkCache,
     JUDGE_SYSTEM_PROMPT,
@@ -74,42 +74,117 @@ from benchmarks.locomo_runner import (
 
 
 class CacheOnlyEmbedder:
-    """Zero-API embedder serving 100% from existing locomo_cache.db emb_cache."""
+    """Cache-first embedder serving 100% from locomo_cache.db + optional fallback for newly consolidated v2 items."""
 
-    def __init__(self, cache_db: Path, sig: str = "text-embedding-v4:1024"):
+    def __init__(
+        self,
+        cache_db: Path,
+        sig: str = "text-embedding-v4:1024",
+        *,
+        extra_cache_db: Optional[Path] = None,
+        fallback_client: Optional[EmbeddingClient] = None,
+    ):
         self.sig = sig
         self.hits = 0
         self.misses = 0
+        self.api_calls = 0
         self._lock = threading.Lock()
         self._table: dict[tuple[str, str], list[float]] = {}
-        conn = sqlite3.connect(str(cache_db))
-        rows = conn.execute(
-            "SELECT text_type, text_hash, vec_json FROM emb_cache WHERE sig = ?",
-            (sig,),
-        ).fetchall()
-        conn.close()
-        for tt, th, vj in rows:
-            self._table[(tt, th)] = json.loads(vj)
+        self._extra_db = extra_cache_db
+        self._fallback = fallback_client
+        for dbp in (cache_db, extra_cache_db):
+            if dbp is None or not dbp.is_file():
+                continue
+            conn = sqlite3.connect(str(dbp))
+            try:
+                rows = conn.execute(
+                    "SELECT text_type, text_hash, vec_json FROM emb_cache WHERE sig = ?",
+                    (sig,),
+                ).fetchall()
+                for tt, th, vj in rows:
+                    self._table[(tt, th)] = json.loads(vj)
+            except sqlite3.OperationalError:
+                pass
+            finally:
+                conn.close()
 
     @staticmethod
     def _h(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
+    def _persist_vecs(self, items: list[tuple[str, str, list[float]]]) -> None:
+        if self._extra_db is None or not items:
+            return
+        conn = sqlite3.connect(str(self._extra_db))
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS emb_cache (sig TEXT NOT NULL, text_type TEXT NOT NULL, text_hash TEXT NOT NULL, vec_json TEXT NOT NULL, PRIMARY KEY (sig, text_type, text_hash))"
+            )
+            with conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO emb_cache (sig, text_type, text_hash, vec_json) VALUES (?, ?, ?, ?)",
+                    [(self.sig, tt, th, json.dumps(v)) for tt, th, v in items],
+                )
+        finally:
+            conn.close()
+
     def __call__(self, text: str, text_type: str = "document") -> list[float]:
-        vec = self._table.get((text_type, self._h(text)))
+        th = self._h(text)
+        vec = self._table.get((text_type, th))
         if vec is None and text_type != "document":
-            vec = self._table.get(("document", self._h(text)))
+            vec = self._table.get(("document", th))
         if vec is None and text_type != "query":
-            vec = self._table.get(("query", self._h(text)))
-        with self._lock:
-            if vec is not None:
+            vec = self._table.get(("query", th))
+        if vec is not None:
+            with self._lock:
                 self.hits += 1
-            else:
-                self.misses += 1
-        return vec or []
+            return vec
+        if self._fallback is not None:
+            vecs = self._fallback.embed([text], text_type=text_type)
+            v = vecs[0] if vecs else []
+            with self._lock:
+                self.api_calls += 1
+                if v:
+                    self._table[(text_type, th)] = v
+            if v:
+                self._persist_vecs([(text_type, th, v)])
+            return v
+        with self._lock:
+            self.misses += 1
+        return []
 
     def embed_batch(self, texts: list[str], text_type: str = "document") -> list[list[float]]:
-        return [self(t, text_type=text_type) for t in texts]
+        out: list[Optional[list[float]]] = [None] * len(texts)
+        missing_idx: list[int] = []
+        for i, t in enumerate(texts):
+            th = self._h(t)
+            v = self._table.get((text_type, th))
+            if v is not None:
+                out[i] = v
+                with self._lock:
+                    self.hits += 1
+            else:
+                missing_idx.append(i)
+        if missing_idx and self._fallback is not None:
+            bs = max(1, int(getattr(self._fallback.config, "batch_size", 10)))
+            to_persist: list[tuple[str, str, list[float]]] = []
+            for start in range(0, len(missing_idx), bs):
+                chunk_idxs = missing_idx[start : start + bs]
+                chunk_texts = [texts[i] for i in chunk_idxs]
+                vecs = self._fallback.embed(chunk_texts, text_type=text_type)
+                with self._lock:
+                    self.api_calls += 1
+                for i, v in zip(chunk_idxs, vecs):
+                    th = self._h(texts[i])
+                    out[i] = v
+                    with self._lock:
+                        self._table[(text_type, th)] = v
+                    to_persist.append((text_type, th, v))
+            self._persist_vecs(to_persist)
+        elif missing_idx:
+            with self._lock:
+                self.misses += len(missing_idx)
+        return [v if v is not None else [] for v in out]
 
 
 def _detect_git_commit() -> str:
@@ -385,6 +460,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--include-full-context", action="store_true")
+    parser.add_argument("--reconsolidate-v2", action="store_true", help="Run upgraded v2 high-density consolidator across all 10 dialogues (cached in tm-cache)")
     parser.add_argument("--dry-run", action="store_true", help="Zero API calls: verify exact context char budgets & retrieval only")
     parser.add_argument("--tag", default="")
     args = parser.parse_args()
@@ -409,9 +485,87 @@ def main() -> None:
     total_qas = sum(len(v) for v in selected_by_conv.values())
     print(f"[TokenMatched] Loaded 10 LoCoMo dialogues | selected {total_qas} stratified non-adv QAs | arms={len(arms)}", file=sys.stderr)
 
-    embedder = CacheOnlyEmbedder(Path(args.locomo_cache))
+    llm_url = os.environ.get("LLM_BASE_URL") or os.environ.get("MEMORY_LLM_BASE_URL") or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    llm_model = os.environ.get("LLM_MODEL") or os.environ.get("MEMORY_LLM_MODEL") or ""
+    llm_key = os.environ.get("LLM_API_KEY") or os.environ.get("MEMORY_LLM_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
+    llm: Optional[LLMClient] = None
+    fallback_emb: Optional[EmbeddingClient] = None
+    if not args.dry_run:
+        if not llm_model or not llm_key:
+            raise RuntimeError("Set LLM_MODEL and LLM_API_KEY (and optional LLM_BASE_URL) to run live evaluation.")
+        llm = LLMClient(LLMConfig(mode="openai", base_url=llm_url, api_key=llm_key, model=llm_model, temperature=0.0))
+        pre = llm.test_connection()
+        if not pre.get("ok"):
+            raise RuntimeError(f"LLM preflight failed for {llm_model}: {pre.get('error')}")
+        if args.reconsolidate_v2:
+            emb_key = os.environ.get("DASHSCOPE_API_KEY") or os.environ.get("MEMORY_EMBEDDING_API_KEY") or llm_key
+            fallback_emb = EmbeddingClient(
+                EmbeddingConfig(
+                    mode="dashscope",
+                    base_url="https://dashscope.aliyuncs.com/api/v1",
+                    api_key=emb_key,
+                    model="text-embedding-v4",
+                    dimensions=1024,
+                    batch_size=10,
+                )
+            )
 
-    # Phase 1: Build exact contexts locally for every (conv, qa, arm) — 0 API calls!
+    embedder = CacheOnlyEmbedder(
+        Path(args.locomo_cache),
+        extra_cache_db=Path(args.tm_cache),
+        fallback_client=fallback_emb,
+    )
+
+    # Optional parallel v2 re-consolidation across all 10 dialogues (cached in tm_cache)
+    v2_vault_dumps: dict[str, str] = {}
+    if args.reconsolidate_v2:
+        assert llm is not None
+        tm_cache_obj = BenchmarkCache(Path(args.tm_cache))
+        try:
+            uncached_convs = []
+            for conv in convs:
+                if not selected_by_conv.get(conv.sample_id):
+                    continue
+                vkey = f"vault_v2|{conv.sample_id}|llm={llm_model}|turns={len(conv.turns)}"
+                hit = tm_cache_obj.get_vault(vkey)
+                if hit is not None:
+                    v2_vault_dumps[conv.sample_id] = hit
+                else:
+                    uncached_convs.append((conv, vkey))
+            if uncached_convs:
+                print(
+                    f"[TokenMatched] Running v2 high-density consolidation on {len(uncached_convs)}/10 dialogues across {args.workers} workers...",
+                    file=sys.stderr, flush=True,
+                )
+                t_c = time.perf_counter()
+
+                def _cons_one(pair: tuple[LoCoMoConversation, str]) -> tuple[str, str, str, int, float]:
+                    c_obj, vkey = pair
+                    tc0 = time.perf_counter()
+                    with tempfile.TemporaryDirectory(prefix=f"tm_v2_{c_obj.sample_id}_") as ctd:
+                        sp = MemoryComponent(Path(ctd) / c_obj.sample_id, namespace=c_obj.sample_id, profile="general", embedder=embedder, llm_client=llm)
+                        try:
+                            for t in c_obj.turns:
+                                sp.observe(t.formatted, session_id=f"s{t.session_idx}", role="user", now=t.timestamp, chunk_id=t.dia_id)
+                            sp.consolidate(now=c_obj.eval_now)
+                            active_n = sum(1 for it in sp.store.list_items() if it.status == "active")
+                            dump = sp.export_jsonl()
+                            return c_obj.sample_id, vkey, dump, active_n, round(time.perf_counter() - tc0, 1)
+                        finally:
+                            sp.close()
+
+                with ThreadPoolExecutor(max_workers=min(args.workers, len(uncached_convs))) as pool:
+                    futs = [pool.submit(_cons_one, p) for p in uncached_convs]
+                    for fut in as_completed(futs):
+                        sid, vkey, dump, act_n, sec = fut.result()
+                        tm_cache_obj.put_vault(vkey, dump)
+                        v2_vault_dumps[sid] = dump
+                        print(f"[TokenMatched] v2 consolidated {sid}: {act_n} active items in {sec}s", file=sys.stderr, flush=True)
+                print(f"[TokenMatched] All v2 vaults ready in {time.perf_counter()-t_c:.1f}s (new emb calls={embedder.api_calls})", file=sys.stderr, flush=True)
+        finally:
+            tm_cache_obj.close()
+
+    # Phase 1: Build exact contexts locally for every (conv, qa, arm)
     contexts: dict[str, list[dict[str, Any]]] = {arm: [] for arm in arms}
     t_prep = time.perf_counter()
 
@@ -421,7 +575,11 @@ def main() -> None:
             qas = selected_by_conv.get(conv.sample_id, [])
             if not qas:
                 continue
-            vault_dump = _load_cached_vault_dump(Path(args.locomo_cache), conv.sample_id, args.vault_substr)
+            vault_dump = (
+                v2_vault_dumps[conv.sample_id]
+                if args.reconsolidate_v2
+                else _load_cached_vault_dump(Path(args.locomo_cache), conv.sample_id, args.vault_substr)
+            )
             full_ctx = _render_full_context(conv) if args.include_full_context else ""
 
             # Pure-RAG index (reuses cached embeddings)
@@ -500,17 +658,7 @@ def main() -> None:
         return
 
     # Phase 2: Live Answering & Judging
-    llm_url = os.environ.get("LLM_BASE_URL") or os.environ.get("MEMORY_LLM_BASE_URL") or "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    llm_model = os.environ.get("LLM_MODEL") or os.environ.get("MEMORY_LLM_MODEL") or ""
-    llm_key = os.environ.get("LLM_API_KEY") or os.environ.get("MEMORY_LLM_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
-    if not llm_model or not llm_key:
-        raise RuntimeError("Set LLM_MODEL and LLM_API_KEY (and optional LLM_BASE_URL) to run live evaluation.")
-
-    llm = LLMClient(LLMConfig(mode="openai", base_url=llm_url, api_key=llm_key, model=llm_model, temperature=0.0))
-    pre = llm.test_connection()
-    if not pre.get("ok"):
-        raise RuntimeError(f"LLM preflight failed for {llm_model}: {pre.get('error')}")
-
+    assert llm is not None
     cache = BenchmarkCache(Path(args.tm_cache))
     jobs: list[tuple[str, int, dict[str, Any]]] = []
     for arm in arms:

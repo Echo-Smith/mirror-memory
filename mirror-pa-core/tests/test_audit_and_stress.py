@@ -145,8 +145,63 @@ class TestAuditAndStress(unittest.TestCase):
 
             pkt_uncapped = sp.recall("coffee Tokyo cafe", now=t0 + timedelta(days=1), max_surface_items=-1)
             self.assertEqual(len(pkt_uncapped.surface_memories), 25)
+            # Compact 1-line date-anchored rendering keeps exact [YYYY-MM-DD] date on L2 cards
+            self.assertIn("[2026-08-01]", pkt_capped.rendered_context)
         finally:
             sp.close()
+
+    def test_llm_consolidator_boundary_guard_and_relevant_existing_lookup(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from agent_memory.models import Episode, MemoryItem
+        from agent_memory.profiles import GENERAL_PROFILE
+        from agent_memory.providers import LLMClient, LLMConfig, _normalize_subject, _select_relevant_existing
+
+        self.assertEqual(_normalize_subject("person:Caroline"), "person:caroline")
+        self.assertEqual(_normalize_subject("user:Melanie"), "person:melanie")
+        self.assertEqual(_normalize_subject("user"), "user")
+
+        tz = timezone(timedelta(hours=8))
+        t0 = datetime(2026, 8, 1, 10, 0, tzinfo=tz)
+        # Put target item at index 24 (beyond old [:18] blind slice!)
+        existing = [
+            MemoryItem(
+                item_id=f"fill_{i}", track="facts", category="preference", subject="user",
+                content=f"Unrelated filler item {i} about gardening.", observed_at=t0,
+            )
+            for i in range(24)
+        ] + [
+            MemoryItem(
+                item_id="target_caroline", track="facts", category="core_identity", subject="person:caroline",
+                content="Caroline gets emotional support from friends.", observed_at=t0, topic_key="support",
+            )
+        ]
+        rel = _select_relevant_existing("Caroline said her mentors and family support her too.", existing, limit=5)
+        self.assertEqual(rel[0]["item_id"], "target_caroline")
+
+        # Mock LLM erroneously tagging a benign diet as hard_boundary and an objective fact as notes
+        def mock_llm(sys_p: str, usr_p: str, hist: list) -> str:
+            return (
+                '{"items": ['
+                '{"track": "constraints", "category": "hard_boundary", "subject": "person:Evan", '
+                '"content": "Evan limits himself to two ginger snaps a day.", "evidence_chunks": ["D1:1"]},'
+                '{"track": "notes", "category": "preference", "subject": "person:Evan", '
+                '"content": "Evan likes hiking in Yosemite.", "evidence_chunks": ["D1:2"]}'
+                ']}'
+            )
+
+        client = LLMClient(LLMConfig(mode="openai", base_url="mock://test", api_key="mock", model="m"), custom_callable=mock_llm)
+        cons = client.make_llm_consolidator(GENERAL_PROFILE)
+        ep = Episode(
+            chunk_id="D1:2", session_id="s1", started_at=t0, ended_at=t0, timezone="Asia/Shanghai",
+            raw_dialogue="[2026-08-01 10:00 | D1:1] Evan limits himself to two ginger snaps.\n[2026-08-01 10:01 | D1:2] Evan likes hiking.",
+        )
+        out = cons(ep, [])
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0].category, "preference")
+        self.assertEqual(out[0].track, "facts")
+        self.assertEqual(out[0].subject, "person:evan")
+        self.assertEqual(out[0].evidence_chunks, ["D1:1"])
+        self.assertEqual(out[1].track, "facts")  # demoted out of silent notes!
 
 
 if __name__ == "__main__":

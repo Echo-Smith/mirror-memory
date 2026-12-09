@@ -28,7 +28,7 @@ from .gate import evaluate_five_checks
 from .models import Episode, GateDecision, MemoryItem, RecallPacket
 from .profiles import MemoryProfile, PROFILES, resolve_profile
 from .providers import EmbeddingClient, EmbeddingConfig, LLMClient, LLMConfig, save_providers_config
-from .store import Embedder, MemoryStore, _ngram_counter, _sparse_cosine, explicit_keyword_match
+from .store import Embedder, MemoryStore, _ngram_counter, _sparse_cosine, explicit_keyword_match, tokenize_for_fts
 from .temporal import advance_item_temporal_state, ensure_tz, format_relative_time
 
 TZ_CN = timezone(timedelta(hours=8))
@@ -322,12 +322,14 @@ class MemoryComponent:
         suppressed: list[GateDecision] = []
         boundary_query_sims = {b.item_id: dense_item_scores.get(b.item_id, 0.0) for b in active_boundaries}
         exp_vecs = [_ngram_counter(eq) for eq in expanded_queries]
+        q_lex_toks = set(t for t in tokenize_for_fts(query).split() if len(t) >= 2) if not filler_query else set()
 
         for item in all_items:
             it_vec = _ngram_counter(item.content)
             sim = 0.0 if filler_query else _sparse_cosine(q_vec, it_vec)
-            if item.item_id in dense_item_scores:
-                sim = max(sim, dense_item_scores[item.item_id])
+            dense_sc = dense_item_scores.get(item.item_id, 0.0)
+            if dense_sc > sim:
+                sim = dense_sc
             for ev in exp_vecs:
                 sim = max(sim, 0.85 * _sparse_cosine(ev, it_vec))
             if set(item.evidence_chunks) & matched_chunk_ids:
@@ -353,10 +355,18 @@ class MemoryComponent:
                 boundary_query_sims=boundary_query_sims,
                 current_affect=current_affect,
             )
-            kw_bonus = 0.08 if (not filler_query and explicit_keyword_match(query, item.content)) else 0.0
-            ev_bonus = 0.05 if (set(item.evidence_chunks) & matched_chunk_ids) else 0.0
-            heat_bonus = 0.03 * min(1.0, max(0.0, item.heat_score))
-            decision.relevance_score = round(sim + kw_bonus + ev_bonus + heat_bonus, 4)
+            if q_lex_toks:
+                it_lex_toks = set(t for t in tokenize_for_fts(f"{item.subject} {item.content}").split() if len(t) >= 2)
+                lex_overlap = len(q_lex_toks & it_lex_toks) / max(1, len(q_lex_toks))
+            else:
+                lex_overlap = 0.0
+            ev_bonus = 0.06 if (set(item.evidence_chunks) & matched_chunk_ids) else 0.0
+            heat_bonus = 0.02 * min(1.0, max(0.0, item.heat_score))
+            if dense_sc > 0.0:
+                rank_core = 0.65 * dense_sc + 0.35 * max(lex_overlap, _sparse_cosine(q_vec, it_vec))
+            else:
+                rank_core = 0.55 * lex_overlap + 0.45 * sim
+            decision.relevance_score = round(max(sim * 0.5, rank_core) + ev_bonus + heat_bonus, 4)
             if decision.disposition == "surface":
                 surface.append(decision)
             elif decision.disposition == "silent_grounding":
@@ -392,31 +402,37 @@ class MemoryComponent:
             )
             silent = silent_bounds + silent_notes[: policy.max_silent_notes]
 
-        # Render clean universal prompt block
-        lines = [f"### 当前时钟：{ts.isoformat()} ({self.timezone_name}) | namespace={self.namespace} | profile={self.profile.name}"]
+        # Render compact, high-density, date-anchored universal prompt block
+        lines = [f"### 时钟：{ts.strftime('%Y-%m-%d')} | ns={self.namespace} | profile={self.profile.name}"]
         if self.profile.enable_affect_awareness and current_affect != "neutral":
             lines.append(f"### 当前情绪感知：{AFFECT_ZH_LABEL.get(current_affect, current_affect)}（优先承接情绪，不把情绪起伏当事实矛盾）")
         if surface:
             lines.append("\n#### 可自然提及的记忆（已通过五重门控）")
             for d in surface:
-                if d.item.status == "disputed":
+                it = d.item
+                obs_date = ensure_tz(it.observed_at).strftime("%Y-%m-%d")
+                if it.event_precision in ("season", "month", "year") and it.event_raw:
+                    date_anchor = f"{it.event_raw}|obs:{obs_date}"
+                elif it.event_earliest is not None and it.event_precision == "day":
+                    ev_d = ensure_tz(it.event_earliest).strftime("%Y-%m-%d")
+                    date_anchor = ev_d if ev_d == obs_date else f"{ev_d}|obs:{obs_date}"
+                else:
+                    date_anchor = obs_date
+                if it.status == "disputed":
                     tag = " · 存在矛盾·请温和核实"
-                elif d.item.status == "superseded":
+                elif it.status == "superseded":
                     tag = " · 历史过往"
                 else:
                     tag = ""
-                extra = f"\n  核实约束：{d.guidance}" if d.item.status == "disputed" else ""
-                lines.append(
-                    f"- [{d.item.track}/{d.item.subject}{tag}] {d.item.content}\n"
-                    f"  时间锚点：{d.relative_time_label} | 依据：{d.item.evidence_chunks}{extra}"
-                )
+                ev_brief = f" ({','.join(it.evidence_chunks[:2])})" if it.evidence_chunks else ""
+                extra = f" | 核实约束：{d.guidance}" if it.status == "disputed" else ""
+                lines.append(f"- [{date_anchor}] ({it.track}/{it.subject}{tag}{ev_brief}) {it.content}{extra}")
         if silent:
             lines.append("\n#### 静默锚定区（严禁点破，仅用于避雷与校准语气）")
             for d in silent:
-                lines.append(
-                    f"- [{d.item.track}] {d.item.content}\n"
-                    f"  时间锚点：{d.relative_time_label} | 约束：{d.guidance}"
-                )
+                it = d.item
+                obs_date = ensure_tz(it.observed_at).strftime("%Y-%m-%d")
+                lines.append(f"- [{obs_date}] ({it.track}/{it.subject}) {it.content}")
         if raw_excerpts:
             boundary_chunks = {cid for b in active_boundaries for cid in b.evidence_chunks}
             corrected_chunks = {cid for it in all_items if it.status == "corrected" for cid in it.evidence_chunks}
@@ -433,8 +449,8 @@ class MemoryComponent:
                     ev_date = str(ex.get("started_at", ""))[:10]
                     role_tag = " [助手历史回复]" if ex.get("role") == "assistant" else ""
                     nb_tag = f" [邻接上下文<-{ex['anchor_chunk_id']}]" if ex.get("is_neighbor") else ""
-                    stale_tag = " [历史已更新，非现状]" if (ex["chunk_id"] in superseded_chunks and ex["chunk_id"] not in active_chunks) else ""
-                    lines.append(f"- [{ev_date}] ({ex['chunk_id']}, score={ex['score']}{role_tag}{nb_tag}{stale_tag}) {ex['raw_dialogue']}")
+                    stale_tag = " [历史已更新]" if (ex["chunk_id"] in superseded_chunks and ex["chunk_id"] not in active_chunks) else ""
+                    lines.append(f"- [{ev_date}] ({ex['chunk_id']}{role_tag}{nb_tag}{stale_tag}) {ex['raw_dialogue']}")
 
         return RecallPacket(
             namespace=self.namespace,
