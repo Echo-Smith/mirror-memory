@@ -402,13 +402,22 @@ class MemoryComponent:
             )
             silent = silent_bounds + silent_notes[: policy.max_silent_notes]
 
-        # Render compact, high-density, date-anchored universal prompt block
+        # Render compact, high-density, chronologically ordered timeline (Top-K selected by relevance above)
         lines = [f"### 时钟：{ts.strftime('%Y-%m-%d')} | ns={self.namespace} | profile={self.profile.name}"]
         if self.profile.enable_affect_awareness and current_affect != "neutral":
             lines.append(f"### 当前情绪感知：{AFFECT_ZH_LABEL.get(current_affect, current_affect)}（优先承接情绪，不把情绪起伏当事实矛盾）")
         if surface:
-            lines.append("\n#### 可自然提及的记忆（已通过五重门控）")
-            for d in surface:
+            def _chrono_key(d: GateDecision) -> tuple[str, str, int, str]:
+                it = d.item
+                obs_iso = ensure_tz(it.observed_at).isoformat()
+                ev_iso = ensure_tz(it.event_earliest).isoformat() if it.event_earliest is not None else obs_iso
+                # Superseded historical states render right before newer active updates on the same timestamp
+                status_ord = 0 if it.status == "superseded" else 1
+                return (ev_iso, obs_iso, status_ord, it.item_id)
+
+            rendered_surface = sorted(surface, key=_chrono_key)
+            lines.append("\n#### 可自然提及的记忆（已通过五重门控，按时间线正序）")
+            for d in rendered_surface:
                 it = d.item
                 obs_date = ensure_tz(it.observed_at).strftime("%Y-%m-%d")
                 if it.event_precision in ("season", "month", "year") and it.event_raw:
@@ -438,13 +447,16 @@ class MemoryComponent:
             corrected_chunks = {cid for it in all_items if it.status == "corrected" for cid in it.evidence_chunks}
             superseded_chunks = {cid for it in all_items if it.status == "superseded" for cid in it.evidence_chunks}
             active_chunks = {cid for it in all_items if it.status == "active" for cid in it.evidence_chunks}
-            safe_excerpts = [
-                ex for ex in raw_excerpts
-                if ex["chunk_id"] not in boundary_chunks
-                and not (ex["chunk_id"] in corrected_chunks and ex["chunk_id"] not in active_chunks)
-            ]
+            safe_excerpts = sorted(
+                (
+                    ex for ex in raw_excerpts
+                    if ex["chunk_id"] not in boundary_chunks
+                    and not (ex["chunk_id"] in corrected_chunks and ex["chunk_id"] not in active_chunks)
+                ),
+                key=lambda ex: (str(ex.get("started_at", "")), str(ex.get("chunk_id", ""))),
+            )
             if safe_excerpts:
-                lines.append("\n#### 原始对话片段（附精确日期，防指代与时间锚点丢失）")
+                lines.append("\n#### 原始对话片段（按时间线正序，防指代与时间锚点丢失）")
                 for ex in safe_excerpts:
                     ev_date = str(ex.get("started_at", ""))[:10]
                     role_tag = " [助手历史回复]" if ex.get("role") == "assistant" else ""

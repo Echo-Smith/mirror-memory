@@ -276,6 +276,21 @@ EXPLICIT_BOUNDARY_CUES = (
 )
 
 
+_ISO_DATE_RE = re.compile(r"\b(19\d{2}|20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b")
+
+
+def _extract_explicit_iso_date(ev_raw: Optional[str], content: str, tzinfo) -> Optional[datetime]:
+    """Extract an explicit YYYY-MM-DD event date from ev_raw or content without fabricating fuzzy dates."""
+    for src in (ev_raw or "", content or ""):
+        m = _ISO_DATE_RE.search(str(src))
+        if m:
+            try:
+                return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=tzinfo)
+            except ValueError:
+                continue
+    return None
+
+
 def _normalize_subject(raw: str) -> str:
     s = re.sub(r"\s+", " ", (raw or "user").strip())
     if not s:
@@ -573,6 +588,12 @@ class LLMClient:
                     content = str(row.get("content") or ep.raw_dialogue).strip()
                     ev_raw = row.get("event_raw")
                     fuzzy = parse_fuzzy_time(str(ev_raw or ep.raw_dialogue), obs)
+                    explicit_dt = None
+                    if not (fuzzy and fuzzy.precision in ("season", "month", "year")):
+                        explicit_dt = _extract_explicit_iso_date(str(ev_raw or ""), content, obs.tzinfo)
+                    ev_earliest = explicit_dt if explicit_dt is not None else (fuzzy.earliest if fuzzy else None)
+                    ev_latest = explicit_dt if explicit_dt is not None else (fuzzy.latest if fuzzy else None)
+                    ev_precision = "day" if explicit_dt is not None else (fuzzy.precision if fuzzy else "unknown")
                     topic_key = row.get("topic_key")
                     conflict_action = str(row.get("conflict_action") or "none")
                     raw_targets = row.get("target_item_ids") or []
@@ -678,10 +699,10 @@ class LLMClient:
                             content=content,
                             observed_at=obs,
                             event_raw=ev_raw or (fuzzy.raw_expression if fuzzy else None),
-                            event_earliest=fuzzy.earliest if fuzzy else None,
-                            event_latest=fuzzy.latest if fuzzy else None,
-                            event_precision=fuzzy.precision if fuzzy else "unknown",
-                            valid_from=fuzzy.earliest if (fuzzy and fuzzy.earliest) else obs,
+                            event_earliest=ev_earliest,
+                            event_latest=ev_latest,
+                            event_precision=ev_precision,
+                            valid_from=ev_earliest or obs,
                             horizon=row.get("horizon") if row.get("horizon") in ("past_closed", "open_loop", "upcoming", "recurring") else (fuzzy.horizon_hint if fuzzy else "past_closed"),
                             follow_up_start=fuzzy.follow_up_start if fuzzy else None,
                             sunset_at=fuzzy.sunset_at if fuzzy else None,

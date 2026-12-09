@@ -203,6 +203,64 @@ class TestAuditAndStress(unittest.TestCase):
         self.assertEqual(out[0].evidence_chunks, ["D1:1"])
         self.assertEqual(out[1].track, "facts")  # demoted out of silent notes!
 
+    def test_chronological_timeline_rendering_and_explicit_iso_event_date(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from agent_memory.component import MemoryComponent
+        from agent_memory.models import Episode, MemoryItem
+        from agent_memory.profiles import GENERAL_PROFILE
+        from agent_memory.providers import LLMClient, LLMConfig
+
+        tz = timezone(timedelta(hours=8))
+        # 1) Explicit YYYY-MM-DD in LLM output populates event_earliest while fuzzy season stays season
+        def mock_llm(sys_p: str, usr_p: str, hist: list) -> str:
+            return (
+                '{"items": ['
+                '{"track": "timeline", "category": "preference", "subject": "person:melanie", '
+                '"content": "On 2023-08-13, Melanie bought wooden doll figurines.", "event_raw": "2023-08-13", "evidence_chunks": ["D2:1"]},'
+                '{"track": "timeline", "category": "preference", "subject": "user", '
+                '"content": "Visited Hokkaido for skiing last winter.", "event_raw": "last winter", "evidence_chunks": ["D2:2"]}'
+                ']}'
+            )
+
+        client = LLMClient(LLMConfig(mode="openai", base_url="mock://test", api_key="mock", model="m"), custom_callable=mock_llm)
+        cons = client.make_llm_consolidator(GENERAL_PROFILE)
+        ep = Episode(
+            chunk_id="D2:2", session_id="s2",
+            started_at=datetime(2023, 8, 14, 10, 0, tzinfo=tz),
+            ended_at=datetime(2023, 8, 14, 10, 5, tzinfo=tz),
+            timezone="Asia/Shanghai",
+            raw_dialogue="Melanie bought wooden doll figurines yesterday; last winter I visited Hokkaido.",
+        )
+        out = cons(ep, [])
+        self.assertEqual(out[0].event_precision, "day")
+        self.assertEqual(out[0].event_earliest.strftime("%Y-%m-%d"), "2023-08-13")
+        self.assertEqual(out[1].event_precision, "season")
+
+        # 2) Chronological ascending rendering for both L2 cards & L1 raw excerpts (oldest -> newest)
+        sp = MemoryComponent(self.tmp / "chrono_ns", namespace="chrono_ns", profile="general")
+        try:
+            sp.observe("Melanie adopted a puppy in autumn.", session_id="s3", now=datetime(2023, 10, 1, 9, 0, tzinfo=tz), chunk_id="D3:1")
+            sp.observe("Melanie painted a sunrise canvas.", session_id="s1", now=datetime(2023, 5, 8, 9, 0, tzinfo=tz), chunk_id="D1:1")
+            sp.observe("Melanie visited the pottery studio.", session_id="s2", now=datetime(2023, 7, 15, 9, 0, tzinfo=tz), chunk_id="D2:1")
+            sp.store.upsert_item(MemoryItem(
+                item_id="late_item", track="facts", category="preference", subject="person:melanie",
+                content="Melanie adopted a puppy.", observed_at=datetime(2023, 10, 1, 9, 0, tzinfo=tz),
+                event_earliest=datetime(2023, 10, 1, 9, 0, tzinfo=tz), event_precision="day",
+            ))
+            sp.store.upsert_item(MemoryItem(
+                item_id="early_item", track="facts", category="preference", subject="person:melanie",
+                content="Melanie painted a sunrise.", observed_at=datetime(2023, 8, 14, 9, 0, tzinfo=tz),
+                event_earliest=datetime(2023, 5, 8, 9, 0, tzinfo=tz), event_precision="day",
+            ))
+            pkt = sp.recall("Melanie puppy sunrise pottery", now=datetime(2023, 11, 1, 9, 0, tzinfo=tz))
+            ctx = pkt.rendered_context
+            l2_sec, raw_sec = ctx.split("#### 原始对话片段", 1)
+            self.assertLess(l2_sec.index("2023-05-08"), l2_sec.index("2023-10-01"))
+            self.assertLess(raw_sec.index("2023-05-08"), raw_sec.index("2023-07-15"))
+            self.assertLess(raw_sec.index("2023-07-15"), raw_sec.index("2023-10-01"))
+        finally:
+            sp.close()
+
 
 if __name__ == "__main__":
     unittest.main()
