@@ -92,8 +92,8 @@ PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client launchd
 PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 ```
 
-官方全量 **LoCoMo（10 段对话 / 5,882 轮 / 1,986 题）** 零调参同预算对照 `Pure-RAG@15`（`text-embedding-v4:1024` + `deepseek-v4.1-flash-1017-direct`，完整报告见 [locomo_full10_ds_online_official.md](./benchmarks/reports/locomo_full10_ds_online_official.md)）：
-- **非对抗总分（N=1,540）**：**76.4%** vs 65.9%（**+10.5 pp**，McNemar `p = 5.30 × 10⁻²³`）
-- **全量总分（N=1,986）**：**78.4%** vs 70.7%（**+7.7 pp**，McNemar `p = 6.39 × 10⁻¹⁸`）
-- **`multi_hop`**：**54.6%** vs 37.2%（**+17.4 pp**） · **`single_hop`**：**87.4%** vs 76.0%（**+11.4 pp**） · **`adversarial`**：85.7% vs 87.4%（`p = 0.29`，无显著差异）
+官方全量 **LoCoMo（10 段对话 / 5,882 轮 / 1,986 题）** 零调参同预算三档消融（`text-embedding-v4:1024` + `deepseek-v4.1-flash-1017-direct`；报告：[完整双层 L1+L2](./benchmarks/reports/locomo_full10_ds_online_official.md) · [纯 L1 消融](./benchmarks/reports/locomo_full10_ds_none_ablation.md)）：
+- **非对抗总分（N=1,540）**：`Pure-RAG@15` 65.9% → `PA-L1 Only` 66.8% → **`PA Full (L1+L2)` 76.4%**（L2 净增 **+9.6 pp**, `p = 3.26 × 10⁻²²`；总计 **+10.5 pp**, `p = 5.30 × 10⁻²³`）
+- **全量总分（N=1,986）**：`Pure-RAG@15` 70.7% → `PA-L1 Only` 71.6% → **`PA Full (L1+L2)` 78.4%**（**+7.7 pp**, `p = 6.39 × 10⁻¹⁸`）
+- **`single_hop`**：76.0% → 80.1%（`p = 0.0013`）→ **87.4%**（**+11.4 pp**） · **`multi_hop`**：37.2% → 33.7% → **54.6%**（L2 净增 **+20.9 pp**, `p = 4.63 × 10⁻¹¹`） · **`adversarial`**：87.4% / **88.1%** / 85.7%（无显著差异）
 - **9/10** 对话胜出 · 全库 **37.4 MB** · 在线召回 **p95 69.2 ms**。

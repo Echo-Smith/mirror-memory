@@ -62,19 +62,19 @@ PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 
 ## Benchmark Highlights (`mirror-pa-core` on Official LoCoMo)
 
-Evaluated on all **10 official LoCoMo conversations** (5,882 turns, 1,986 QAs; zero benchmark hyperparameter tuning) against a same-budget `Pure-RAG@15` baseline using identical inputs, `text-embedding-v4:1024`, and `deepseek-v4.1-flash-1017-direct` ([full report](./mirror-pa-core/benchmarks/reports/locomo_full10_ds_online_official.md)):
+Full 3-tier ablation on all **10 official LoCoMo conversations** (5,882 turns, 1,986 QAs; zero benchmark hyperparameter tuning) against a same-budget `Pure-RAG@15` baseline using identical inputs, `text-embedding-v4:1024`, and `deepseek-v4.1-flash-1017-direct` ([L1+L2 report](./mirror-pa-core/benchmarks/reports/locomo_full10_ds_online_official.md) · [L1-only ablation](./mirror-pa-core/benchmarks/reports/locomo_full10_ds_none_ablation.md)):
 
-| Metric | `mirror-pa-core` (`k=8 + ±1 + L2`) | `Pure-RAG@15` | Delta | Exact McNemar `p` |
-| :--- | :---: | :---: | :---: | :---: |
-| **Non-Adversarial (Cat 1–4, N=1,540)** | **76.4%** | 65.9% | **+10.5 pp** | `5.30 × 10⁻²³` |
-| **Overall All (Cat 1–5, N=1,986)** | **78.4%** | 70.7% | **+7.7 pp** | `6.39 × 10⁻¹⁸` |
-| `single_hop` (N=841) | **87.4%** | 76.0% | **+11.4 pp** | `4.49 × 10⁻¹⁷` |
-| `multi_hop` (N=282) | **54.6%** | 37.2% | **+17.4 pp** | `8.41 × 10⁻⁸` |
-| `temporal` (N=321) | **77.3%** | 74.5% | +2.8 pp | `0.2110` |
-| `open_domain` (N=96) | **40.6%** | 33.3% | +7.3 pp | `0.0923` |
-| `adversarial` abstention (N=446) | 85.7% | **87.4%** | -1.8 pp | `0.2912` (n.s.) |
+| Metric | `Pure-RAG@15` | `PA-L1 Only` (`k=8 + ±1`) | **`PA Full (L1+L2)`** | L2 Ablation (`L2 vs L1`) | Full vs RAG (`p`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Non-Adversarial (Cat 1–4, N=1,540)** | 65.9% | 66.8% | **76.4%** | **+9.6 pp** (`p=3.3×10⁻²²`) | **+10.5 pp** (`5.3×10⁻²³`) |
+| **Overall All (Cat 1–5, N=1,986)** | 70.7% | 71.6% | **78.4%** | **+6.9 pp** (`p=2.0×10⁻¹⁶`) | **+7.7 pp** (`6.4×10⁻¹⁸`) |
+| `single_hop` (N=841) | 76.0% | 80.1% (`p=0.0013`) | **87.4%** | **+7.3 pp** (`p=1.6×10⁻⁹`) | **+11.4 pp** (`4.5×10⁻¹⁷`) |
+| `multi_hop` (N=282) | 37.2% | 33.7% | **54.6%** | **+20.9 pp** (`p=4.6×10⁻¹¹`) | **+17.4 pp** (`8.4×10⁻⁸`) |
+| `temporal` (N=321) | 74.5% | 71.0% | **77.3%** | **+6.2 pp** (`p=0.0017`) | +2.8 pp (`0.211`) |
+| `open_domain` (N=96) | 33.3% | 32.3% | **40.6%** | +8.3 pp (`p=0.096`) | +7.3 pp (`0.092`) |
+| `adversarial` abstention (N=446) | 87.4% | **88.1%** | 85.7% | -2.5 pp (`p=0.108`, n.s.) | -1.8 pp (`0.291`, n.s.) |
 
-- Wins on **9 / 10** conversations; total SQLite footprint **37.4 MB**; online recall latency **p50 38.9 ms / p95 69.2 ms**.
+- Wins on **9 / 10** conversations; total SQLite footprint **37.4 MB** (`27.3 MB` L1-only); online recall latency **p95 69.2 ms** (`14.0 ms` L1-only).
 
 ---
 
