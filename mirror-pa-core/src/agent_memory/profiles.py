@@ -35,10 +35,10 @@ class GatePolicy:
     protect_distressed_affect: bool = False
     distressed_min_sim: float = 0.24
     allow_open_loop_proactive: bool = True
-    default_top_k: int = 6
-    expanded_top_k: int = 8
+    default_top_k: int = 10
+    expanded_top_k: int = 12
     neighbor_window: int = 1
-    neighbor_anchor_limit: int = 4
+    neighbor_anchor_limit: int = 2
     max_surface_items: Optional[int] = 16
     max_silent_notes: Optional[int] = 8
 
@@ -99,13 +99,15 @@ GENERAL_PROFILE = MemoryProfile(
         min_marginal_sim=0.09,
         min_justification_sim=0.10,
         protect_distressed_affect=False,
-        default_top_k=6,
-        expanded_top_k=8,
+        default_top_k=12,
+        expanded_top_k=14,
+        neighbor_anchor_limit=2,
     ),
     enable_affect_awareness=False,
     consolidation_domain_hint=(
-        "面向通用 AI 助手场景：优先提炼客观事实、长期偏好、项目进度、数值/金额更新、重要联系人与硬约束。"
-        "常用 topic_key：preference / residence / project_status / financial / schedule / constraint / tool_preference。"
+        "面向通用 AI 助手场景：高召回提炼所有具体客观事实、偏好、活动经历、日程时间、数值/金额更新、重要联系人与硬约束。"
+        "topic_key 必须细粒度具体化（如 residence / job / pet:dog / hobby:pottery / event:charity_race / travel:seattle / tool_preference），"
+        "严禁把互不相关的多件事都塞进同一个笼统键（如 schedule / activity / preference）。"
     ),
     reply_persona_hint="你是一个清晰、可靠、懂分寸的通用个人 AI 助手，善用记忆保持上下文连贯但绝不生硬背诵。",
 )

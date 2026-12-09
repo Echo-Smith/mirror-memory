@@ -17,7 +17,9 @@ EXPLICIT_RECALL_CUES = (
 
 HISTORICAL_QUERY_CUES = (
     "以前", "曾经", "之前", "过去", "原来", "早先", "当初", "去过", "住过", "喝过", "做过",
+    "最初", "一开始", "什么时候", "哪天", "多久",
     "used to", "before", "previously", "in the past", "ever lived",
+    "when did", "how long", "first", "originally", "initially",
 )
 
 
@@ -78,8 +80,13 @@ def evaluate_five_checks(
     # Check 1: Validity
     is_expired = bool(item.sunset_at and now > ensure_tz(item.sunset_at) and item.horizon == "upcoming")
     asks_history = any(cue in user_query.lower() for cue in HISTORICAL_QUERY_CUES)
-    if item.status in ("corrected", "archived") or is_expired:
-        checks.append(GateCheck("Validity", False, "block", f"记忆状态为 {item.status} 或已过日落期，禁止当作现状提及。"))
+    if item.status == "corrected":
+        checks.append(GateCheck("Validity", False, "block", "记忆已被用户明确更正（corrected），禁止当作事实提及。"))
+    elif item.status == "archived" or is_expired:
+        if (is_explicit_recall or asks_history) and (sim >= 0.14 or bool(kw_hits)):
+            checks.append(GateCheck("Validity", True, "pass", "已过期的历史日程/事件，响应用户主动回顾查询提供时间锚点。"))
+        else:
+            checks.append(GateCheck("Validity", False, "block", f"记忆状态为 {item.status} 或已过日落期，禁止主动当作现状提及。"))
     elif item.status == "superseded":
         if asks_history and (sim >= 0.12 or bool(kw_hits)):
             checks.append(GateCheck("Validity", True, "pass", "历史已关闭区间，用户主动询问过往经历，仅作历史参照。"))

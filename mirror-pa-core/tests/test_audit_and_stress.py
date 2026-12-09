@@ -261,6 +261,69 @@ class TestAuditAndStress(unittest.TestCase):
         finally:
             sp.close()
 
+    def test_no_generic_topic_mass_supersede_and_archived_historical_recall(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from agent_memory.component import MemoryComponent
+        from agent_memory.models import Episode, MemoryItem
+        from agent_memory.profiles import GENERAL_PROFILE
+        from agent_memory.providers import LLMClient, LLMConfig
+
+        tz = timezone(timedelta(hours=8))
+        t0 = datetime(2026, 5, 1, 10, 0, tzinfo=tz)
+        existing = [
+            MemoryItem(
+                item_id="old_race", track="timeline", category="preference", subject="person:melanie",
+                content="Melanie ran a 5K charity race for mental health in May 2023.",
+                observed_at=t0, topic_key="schedule",
+            ),
+            MemoryItem(
+                item_id="old_res", track="facts", category="core_identity", subject="person:melanie",
+                content="Melanie lived in Seattle.",
+                observed_at=t0, topic_key="residence",
+            ),
+        ]
+
+        def mock_llm(sys_p: str, usr_p: str, hist: list) -> str:
+            return (
+                '{"items": ['
+                '{"track": "timeline", "category": "preference", "subject": "person:melanie", '
+                '"content": "Melanie visited the museum in July 2023.", "topic_key": "schedule", '
+                '"conflict_action": "evolution", "target_item_ids": [], "evidence_chunks": ["D2:1"]},'
+                '{"track": "facts", "category": "core_identity", "subject": "person:melanie", '
+                '"content": "Melanie moved to Chicago.", "topic_key": "residence", '
+                '"conflict_action": "evolution", "target_item_ids": [], "evidence_chunks": ["D2:2"]}'
+                ']}'
+            )
+
+        client = LLMClient(LLMConfig(mode="openai", base_url="mock://test", api_key="mock", model="m"), custom_callable=mock_llm)
+        cons = client.make_llm_consolidator(GENERAL_PROFILE)
+        ep = Episode(
+            chunk_id="D2:2", session_id="s2", started_at=t0 + timedelta(days=30), ended_at=t0 + timedelta(days=30),
+            timezone="Asia/Shanghai", raw_dialogue="Melanie visited the museum and moved to Chicago.",
+        )
+        out = cons(ep, existing)
+        # Unrelated generic topic_key="schedule" item must NOT be mass-superseded; singleton "residence" SHOULD be superseded.
+        self.assertEqual(existing[0].status, "active")
+        self.assertEqual(existing[1].status, "superseded")
+        self.assertEqual(len([it for it in out if it.status == "active"]), 2)
+
+        # Archived / past-sunset event: blocked on proactive chat, surfaced on explicit historical recall
+        sp = MemoryComponent(self.tmp / "hist_ns", namespace="hist_ns", profile="general")
+        try:
+            sp.store.upsert_item(MemoryItem(
+                item_id="past_evt", track="timeline", category="short_loop", subject="person:melanie",
+                content="Melanie has a charity race on 2026-05-10.",
+                observed_at=t0, event_earliest=t0 + timedelta(days=9), event_precision="day",
+                horizon="upcoming", sunset_at=t0 + timedelta(days=12), status="archived",
+            ))
+            pkt_proactive = sp.recall("今天天气真不错，周末愉快！", now=t0 + timedelta(days=60))
+            self.assertFalse(any(d.item.item_id == "past_evt" for d in pkt_proactive.surface_memories))
+
+            pkt_recall = sp.recall("When did Melanie run the charity race?", now=t0 + timedelta(days=60))
+            self.assertTrue(any(d.item.item_id == "past_evt" for d in pkt_recall.surface_memories))
+        finally:
+            sp.close()
+
 
 if __name__ == "__main__":
     unittest.main()

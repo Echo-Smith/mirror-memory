@@ -275,6 +275,18 @@ EXPLICIT_BOUNDARY_CUES = (
     "never modify", "do not touch", "must not", "taboo", "off-limits", "off limits",
 )
 
+SINGLETON_STATE_TOPICS = frozenset({
+    "residence",
+    "drink_preference",
+    "diet_preference",
+    "financial",
+    "tech_stack",
+    "testing_convention",
+    "deployment",
+    "guardrail",
+    "past_relationship",
+})
+
 
 _ISO_DATE_RE = re.compile(r"\b(19\d{2}|20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b")
 
@@ -338,20 +350,22 @@ def build_consolidation_prompt(profile: MemoryProfile) -> str:
         else ""
     )
     return (
-        f"你是通用记忆组件（profile={profile.name}）的「高密度离线睡眠巩固引擎」。\n"
+        f"你是通用记忆组件（profile={profile.name}）的「高召回·高密度离线睡眠巩固引擎」。\n"
         f"领域指引：{profile.consolidation_domain_hint}\n\n"
         "严格规则：\n"
         "1. 若新输入仅是纯寒暄/语气词（如“哈哈哈”“okk”“嗨”“thanks”），返回 {\"items\": []}。\n"
-        "2. **高密度原子事实（关键）**：用**与原对话相同的语言**输出简洁、信息密度极高的原子记忆（每条 content 尽量 ≤ 120 字符，严禁冗长复述），保留所有具体人名、地点、物品、数量、职业、爱好与实体关系。\n"
-        "3. **日期锚定与模糊保真**：输入每行带 `[YYYY-MM-DD HH:MM | chunk_id]`。对可精确换算的相对时间（如 yesterday、last Friday、two weeks ago、昨天、上周）务必直接换算成具体 `YYYY-MM-DD` 写入 content；对天然模糊时间（如 last winter、去年冬天、某年夏天）保留原始表达，严禁编造具体日期。\n"
-        f"4. **轨道与禁区铁律**：客观事实、偏好、经历、关系、时间线一律写入公开轨道（`{profile.default_track}` / `{profile.people_track}` / `{profile.timeline_track}`），**严禁把客观事实放进静默轨道（`{silent_str}`）**；仅当用户明确提出禁止提及/红线要求（如 don't mention / never bring up / 别再提 / 禁止）时才可用 `hard_boundary`，普通受伤、过敏或饮食习惯绝非 `hard_boundary`！\n"
-        "5. 【跨会话聚合与冲突演进】先对照 `active_memories`（按相关性召回）：\n"
-        "   - 同一人物/主题补充新细节或新实体（例如增加新爱好、支持者、项目细节）→ `conflict_action=\"confirm\"`，填入 `target_item_ids`，并在 `content` 给出**合并浓缩后的完整一句话**！\n"
-        "   - 事实、偏好、数值、地点或计划发生演进更新 → `conflict_action=\"evolution\"`，填入旧 `item_id`。\n"
-        "   - 用户显式更正口误 → `conflict_action=\"correction\"`，填入旧 `item_id`。\n"
-        "   - 无过渡的客观硬矛盾 → `conflict_action=\"disputed\"`，填入旧 `item_id`。\n"
+        "2. **高召回穷尽原子提取（最关键）**：逐轮扫描输入，不要遗漏任何具体事实、事件、经历、爱好、人物关系、地点、职业/学业/项目进展、持续时长、计划或照片/物品细节！每件独立事实/事件拆成单独 1 条原子卡片（通常每段 5 轮对话应产出 4–10 条独立卡片），每条 content 保持与原对话相同语言、精炼高密（≤ 130 字符）。\n"
+        "3. **严禁抹掉专有名词与细节**：务必原样保留具体人名、城市/地名、游戏/书名/乐队/课程/比赛名、数字与时长（如 Valorant、Phuket、Aerosmith、six months、two dogs），绝不能概括成“某款游戏”“海滩”“某支乐队”！\n"
+        "4. **精确日期锚定与相对时间换算**：输入每行带 `[YYYY-MM-DD HH:MM | chunk_id]`。对可换算的相对时间（yesterday、last Friday、last weekend、two weeks ago、ten years ago、昨天、上周）务必以该行时间戳为基准精确换算成 `YYYY-MM-DD` 或日期区间（例如 `2023-03-18~19 (weekend before 2023-03-26)`）写入 content，绝不能直接把发言日期当成事件发生日期；对天然模糊时间（last winter、去年冬天）保留原表达，严禁编造具体日期。\n"
+        f"5. **轨道与禁区铁律**：客观事实、偏好、经历、关系、时间线一律写入公开轨道（`{profile.default_track}` / `{profile.people_track}` / `{profile.timeline_track}`），**严禁把客观事实放进静默轨道（`{silent_str}`）**；仅当用户明确提出禁止提及/红线要求（don't mention / never bring up / 别再提 / 禁止）时才可用 `hard_boundary`。\n"
+        "6. **细粒度 topic_key 与克制冲突判定**：\n"
+        "   - 为每个独立主题使用具体 `topic_key`（如 `pet:dog_max`、`hobby:pottery`、`travel:phuket`、`event:charity_race`、`residence`），严禁把互不相关的多件事共用 `schedule` / `activity` / `preference` 等笼统键！\n"
+        "   - 绝大多数新事件/新爱好/新经历都是新增记忆，设 `conflict_action=\"none\"`、`target_item_ids=[]`！\n"
+        "   - 仅当新信息与 `active_memories` 中**某条明确 `item_id` 属于同一件事的补充细节**时，才设 `conflict_action=\"confirm\"` 并填入该 `item_id`，且新 `content` 必须**完整保留旧事实并合入新细节**（绝不丢旧信息）。\n"
+        "   - 仅当**互斥状态真正变更**（如搬家换城市、换工作、戒咖啡改喝茶）时，才设 `conflict_action=\"evolution\"` 并精准填入被替代的单个旧 `item_id`；参加新活动、开启新旅行或新增爱好绝不是 `evolution`！\n"
+        "   - 用户显式更正口误 → `conflict_action=\"correction\"`；无过渡硬矛盾 → `conflict_action=\"disputed\"`。\n"
         f"{affect_rule}"
-        "6. `evidence_chunks` 精准填入支撑该条事实的 1–3 个 `chunk_id`（来自输入方括号内）。\n"
+        "7. `evidence_chunks` 精准填入支撑该条事实的 1–3 个 `chunk_id`（来自输入方括号内）。\n"
         "仅返回合法 JSON 对象：\n"
         "{\n"
         "  \"items\": [\n"
@@ -359,13 +373,13 @@ def build_consolidation_prompt(profile: MemoryProfile) -> str:
         f"      \"track\": \"{tracks_str}\",\n"
         "      \"category\": \"transient_mood|short_loop|preference|core_identity|hard_boundary\",\n"
         "      \"subject\": \"user 或 person:lowercase_name\",\n"
-        "      \"content\": \"与对话同语言的高密度原子事实（≤120字符，含已换算的YYYY-MM-DD日期）\",\n"
+        "      \"content\": \"与对话同语言的高密度原子事实（≤130字符，保留专有名词与换算后的YYYY-MM-DD日期）\",\n"
         "      \"event_raw\": \"原始时间表达或 null\",\n"
         "      \"horizon\": \"past_closed|open_loop|upcoming|recurring\",\n"
-        "      \"topic_key\": \"优先复用已有 topic_key 或规范键名\",\n"
+        "      \"topic_key\": \"细粒度具体主题键，如 residence / pet:dog / event:charity_race\",\n"
         "      \"evidence_chunks\": [\"支撑该条的 chunk_id\"],\n"
         "      \"conflict_action\": \"none|correction|evolution|disputed|confirm|affect_shift\",\n"
-        "      \"target_item_ids\": [\"受影响的已有 item_id，无则空数组\"]\n"
+        "      \"target_item_ids\": [\"精准受影响的已有 item_id，无则空数组\"]\n"
         "    }\n"
         "  ]\n"
         "}\n"
@@ -569,7 +583,7 @@ class LLMClient:
                 by_id = {it.item_id: it for it in existing}
                 ep_low = ep.raw_dialogue.lower()
                 has_explicit_boundary_cue = any(cue in ep_low for cue in EXPLICIT_BOUNDARY_CUES)
-                for idx, row in enumerate(rows[:10]):
+                for idx, row in enumerate(rows[:20]):
                     track = str(row.get("track") or profile.default_track)
                     if track not in valid_tracks:
                         track = profile.default_track
@@ -640,24 +654,31 @@ class LLMClient:
                         cat = "transient_mood"
 
                     if conflict_action == "confirm":
+                        from .store import _ngram_counter, _sparse_cosine
+
                         targets = [
                             by_id[tid] for tid in target_ids
                             if tid in by_id and by_id[tid].status == "active" and (by_id[tid].metadata or {}) == (ep.metadata or {})
                         ]
                         if not targets and topic_key:
+                            c_vec = _ngram_counter(content)
                             targets = [
                                 old for old in existing
                                 if old.status == "active"
                                 and old.subject == row_subject
                                 and (old.metadata or {}) == (ep.metadata or {})
                                 and old.topic_key == topic_key
+                                and (
+                                    topic_key in SINGLETON_STATE_TOPICS
+                                    or _sparse_cosine(c_vec, _ngram_counter(old.content)) >= 0.35
+                                )
                             ]
                         if targets:
                             old = targets[0]
                             for cid in row_ev_chunks:
                                 if cid not in old.evidence_chunks:
                                     old.evidence_chunks.append(cid)
-                            if content and len(content) >= len(old.content) * 0.75 and old.category != "transient_mood":
+                            if content and len(content) >= len(old.content) * 0.90 and old.category != "transient_mood":
                                 old.content = content
                             old.last_confirmed_at = obs
                             old.heat_score = 1.0
@@ -668,17 +689,26 @@ class LLMClient:
                             continue
 
                     if conflict_action in ("correction", "evolution", "disputed"):
+                        from .store import _ngram_counter, _sparse_cosine
+
                         affected: dict[str, MemoryItem] = {}
                         for tid in target_ids:
                             if tid in by_id and by_id[tid].status == "active" and (by_id[tid].metadata or {}) == (ep.metadata or {}):
                                 affected[tid] = by_id[tid]
-                        if topic_key:
+                        # Only fall back to topic_key matching when explicit target_item_ids were absent,
+                        # and guard against generic bucket collisions wiping unrelated memories.
+                        if not affected and topic_key:
+                            c_vec = _ngram_counter(content)
                             for old in existing:
                                 if (
                                     old.status == "active"
                                     and old.subject == row_subject
                                     and (old.metadata or {}) == (ep.metadata or {})
                                     and old.topic_key == topic_key
+                                    and (
+                                        topic_key in SINGLETON_STATE_TOPICS
+                                        or _sparse_cosine(c_vec, _ngram_counter(old.content)) >= 0.35
+                                    )
                                 ):
                                     affected[old.item_id] = old
                         for old in affected.values():

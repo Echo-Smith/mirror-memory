@@ -530,7 +530,7 @@ def main() -> None:
             for conv in convs:
                 if not selected_by_conv.get(conv.sample_id):
                     continue
-                vkey = f"vault_v2|{conv.sample_id}|llm={llm_model}|think={think_flag}|turns={len(conv.turns)}"
+                vkey = f"vault_v2_1|{conv.sample_id}|llm={llm_model}|think={think_flag}|turns={len(conv.turns)}"
                 hit = tm_cache_obj.get_vault(vkey)
                 if hit is not None:
                     v2_vault_dumps[conv.sample_id] = hit
@@ -609,28 +609,28 @@ def main() -> None:
                         ms = round((time.perf_counter() - t0) * 1000.0, 2)
                         contexts[arm_name].append({"sample_id": conv.sample_id, "qa": qa, "context": ctx, "recall_ms": ms})
 
-                    # PA-L1 Only
+                    # PA-L1 Only (uses profile default top_k/neighbor policy — zero benchmark override)
                     t0 = time.perf_counter()
-                    pkt_l1 = pa_l1.recall(qa.question, now=now_ts, top_k=8)
+                    pkt_l1 = pa_l1.recall(qa.question, now=now_ts)
                     ms_l1 = round((time.perf_counter() - t0) * 1000.0, 2)
                     contexts["pa_l1"].append({"sample_id": conv.sample_id, "qa": qa, "context": pkt_l1.rendered_context, "recall_ms": ms_l1})
 
                     # PA Full L2@15 + L2-Only@15
                     t0 = time.perf_counter()
-                    pkt_15 = pa_full.recall(qa.question, now=now_ts, top_k=8, max_surface_items=15)
+                    pkt_15 = pa_full.recall(qa.question, now=now_ts, max_surface_items=15)
                     ms_15 = round((time.perf_counter() - t0) * 1000.0, 2)
                     contexts["pa_l2_k15"].append({"sample_id": conv.sample_id, "qa": qa, "context": pkt_15.rendered_context, "recall_ms": ms_15})
                     contexts["l2_only_k15"].append({"sample_id": conv.sample_id, "qa": qa, "context": _strip_raw_section(pkt_15.rendered_context), "recall_ms": ms_15})
 
                     # PA Full L2@40
                     t0 = time.perf_counter()
-                    pkt_40 = pa_full.recall(qa.question, now=now_ts, top_k=8, max_surface_items=40)
+                    pkt_40 = pa_full.recall(qa.question, now=now_ts, max_surface_items=40)
                     ms_40 = round((time.perf_counter() - t0) * 1000.0, 2)
                     contexts["pa_l2_k40"].append({"sample_id": conv.sample_id, "qa": qa, "context": pkt_40.rendered_context, "recall_ms": ms_40})
 
                     # PA Full Uncapped (legacy)
                     t0 = time.perf_counter()
-                    pkt_un = pa_full.recall(qa.question, now=now_ts, top_k=8, max_surface_items=-1)
+                    pkt_un = pa_full.recall(qa.question, now=now_ts, max_surface_items=-1)
                     ms_un = round((time.perf_counter() - t0) * 1000.0, 2)
                     contexts["pa_l2_uncapped"].append({"sample_id": conv.sample_id, "qa": qa, "context": pkt_un.rendered_context, "recall_ms": ms_un})
 
@@ -751,20 +751,29 @@ def main() -> None:
             "by_conversation": {sid: round(sum(v) / len(v), 4) for sid, v in sorted(by_conv.items())},
         }
 
+    def _pair_note(a: str, b: str, label: str = "") -> str:
+        ca = arm_summaries[a]["avg_chars"] / 1000.0
+        cb = arm_summaries[b]["avg_chars"] / 1000.0
+        rel = "PA smaller" if ca <= cb else "PA larger"
+        return f"{ca:.1f}k vs {cb:.1f}k chars ({label or rel})"
+
     pairs_spec = [
-        ("pa_l1_vs_rag_k15", "pa_l1", "rag_k15", "~2.9k vs ~3.0k chars (matched)"),
-        ("l2_only_k15_vs_rag_k30", "l2_only_k15", "rag_k30", "~5.2k vs ~5.7k chars (PA smaller)"),
-        ("pa_l2_k15_vs_rag_k45", "pa_l2_k15", "rag_k45", "~8.0k vs ~8.3k chars (PA smaller)"),
-        ("pa_l2_k40_vs_rag_k75", "pa_l2_k40", "rag_k75", "~12.9k vs ~13.5k chars (PA smaller)"),
-        ("pa_l2_uncapped_vs_rag_k125", "pa_l2_uncapped", "rag_k125", "~21.3k vs ~22.3k chars (PA smaller)"),
+        ("pa_l1_vs_rag_k15", "pa_l1", "rag_k15", _pair_note("pa_l1", "rag_k15")),
+        ("l2_only_k15_vs_rag_k15", "l2_only_k15", "rag_k15", _pair_note("l2_only_k15", "rag_k15")),
+        ("pa_l2_k15_vs_rag_k30", "pa_l2_k15", "rag_k30", _pair_note("pa_l2_k15", "rag_k30")),
+        ("pa_l2_k40_vs_rag_k45", "pa_l2_k40", "rag_k45", _pair_note("pa_l2_k40", "rag_k45")),
+        ("pa_l2_k40_vs_rag_k75", "pa_l2_k40", "rag_k75", _pair_note("pa_l2_k40", "rag_k75")),
+        ("pa_l2_uncapped_vs_rag_k75", "pa_l2_uncapped", "rag_k75", _pair_note("pa_l2_uncapped", "rag_k75")),
+        ("pa_l2_uncapped_vs_rag_k125", "pa_l2_uncapped", "rag_k125", _pair_note("pa_l2_uncapped", "rag_k125")),
         ("pa_l2_k15_vs_pa_l1", "pa_l2_k15", "pa_l1", "Bounded L2@15 vs L1 Only"),
+        ("pa_l2_k40_vs_pa_l1", "pa_l2_k40", "pa_l1", "Bounded L2@40 vs L1 Only"),
         ("pa_l2_k15_vs_pa_l2_uncapped", "pa_l2_k15", "pa_l2_uncapped", "Bounded L2@15 vs Uncapped L2"),
     ]
     if args.include_full_context:
         pairs_spec.extend([
-            ("pa_l2_k15_vs_full_context", "pa_l2_k15", "full_context", "~8.0k vs ~101k Full-Context (12.6x smaller)"),
-            ("pa_l2_uncapped_vs_full_context", "pa_l2_uncapped", "full_context", "~21.3k vs ~101k Full-Context (4.7x smaller)"),
-            ("rag_k125_vs_full_context", "rag_k125", "full_context", "~22.3k RAG@125 vs ~101k Full-Context"),
+            ("pa_l2_k15_vs_full_context", "pa_l2_k15", "full_context", _pair_note("pa_l2_k15", "full_context")),
+            ("pa_l2_uncapped_vs_full_context", "pa_l2_uncapped", "full_context", _pair_note("pa_l2_uncapped", "full_context")),
+            ("rag_k125_vs_full_context", "rag_k125", "full_context", _pair_note("rag_k125", "full_context")),
         ])
 
     paired_out: dict[str, Any] = {}

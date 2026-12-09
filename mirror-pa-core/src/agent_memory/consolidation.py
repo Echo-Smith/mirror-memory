@@ -384,8 +384,8 @@ def rule_based_consolidate_episode(
 def _group_session_batches(
     episodes: list[Episode],
     *,
-    max_per_batch: int = 12,
-    max_chars: int = 3600,
+    max_per_batch: int = 5,
+    max_chars: int = 1800,
     max_gap_hours: float = 6.0,
 ) -> list[list[Episode]]:
     batches: list[list[Episode]] = []
