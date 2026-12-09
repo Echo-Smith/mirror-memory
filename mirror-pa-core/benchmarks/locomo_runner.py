@@ -938,6 +938,7 @@ def run_locomo_benchmark(
 
     llm_client: Optional[LLMClient] = llm_client_override
     llm_model = "none"
+    llm_model_public = "none"
     if mode == "full" or consolidate == "online":
         if llm_client is None:
             llm_cfg = LLMConfig.from_env()
@@ -947,14 +948,16 @@ def run_locomo_benchmark(
                     f"--mode {mode} / --consolidate {consolidate} requires MEMORY_LLM_API_KEY (or OPENAI_API_KEY / OPENCODE_API_KEY)."
                 )
             llm_model = f"{llm_cfg.model}@{llm_cfg.base_url}"
+            llm_model_public = llm_cfg.model
             preflight = llm_client.test_connection()
             if not preflight.get("ok"):
                 raise RuntimeError(
-                    f"LLM preflight check failed for {llm_model}: {preflight.get('error')}\n"
+                    f"LLM preflight check failed for {llm_model_public}: {preflight.get('error')}\n"
                     f"Aborting immediately so you do not waste time on a broken endpoint/model."
                 )
         else:
             llm_model = f"{llm_client.config.model}@{llm_client.config.base_url}"
+            llm_model_public = llm_client.config.model
 
     eff_rag_k = rag_top_k if rag_top_k is not None else top_k
     run_sig = f"locomo|k={top_k}|rk={eff_rag_k}|cons={consolidate}|emb={emb_sig}|llm={llm_model}"
@@ -1263,7 +1266,7 @@ def run_locomo_benchmark(
             "rag_top_k": eff_rag_k,
             "consolidate": consolidate,
             "embedding_sig": emb_sig,
-            "llm_model": llm_model,
+            "llm_model": llm_model_public,
             "conversations_evaluated": len(convs),
             "turns_ingested": turns_total,
             "qas_evaluated": len(pa_records),

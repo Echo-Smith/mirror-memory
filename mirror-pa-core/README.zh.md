@@ -86,8 +86,14 @@ PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client launchd
 
 ---
 
-## 4. 运行测试
+## 4. 运行测试与公开集基准
 
 ```bash
-PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
+PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 ```
+
+官方全量 **LoCoMo（10 段对话 / 5,882 轮 / 1,986 题）** 零调参同预算对照 `Pure-RAG@15`（`text-embedding-v4:1024` + `deepseek-v4.1-flash-1017-direct`，完整报告见 [locomo_full10_ds_online_official.md](./benchmarks/reports/locomo_full10_ds_online_official.md)）：
+- **非对抗总分（N=1,540）**：**76.4%** vs 65.9%（**+10.5 pp**，McNemar `p = 5.30 × 10⁻²³`）
+- **全量总分（N=1,986）**：**78.4%** vs 70.7%（**+7.7 pp**，McNemar `p = 6.39 × 10⁻¹⁸`）
+- **`multi_hop`**：**54.6%** vs 37.2%（**+17.4 pp**） · **`single_hop`**：**87.4%** vs 76.0%（**+11.4 pp**） · **`adversarial`**：85.7% vs 87.4%（`p = 0.29`，无显著差异）
+- **9/10** 对话胜出 · 全库 **37.4 MB** · 在线召回 **p95 69.2 ms**。

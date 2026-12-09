@@ -55,8 +55,26 @@ PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client opencode   # Open
 
 ```bash
 cd mirror-pa-core
-PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
+PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 ```
+
+---
+
+## Benchmark Highlights (`mirror-pa-core` on Official LoCoMo)
+
+Evaluated on all **10 official LoCoMo conversations** (5,882 turns, 1,986 QAs; zero benchmark hyperparameter tuning) against a same-budget `Pure-RAG@15` baseline using identical inputs, `text-embedding-v4:1024`, and `deepseek-v4.1-flash-1017-direct` ([full report](./mirror-pa-core/benchmarks/reports/locomo_full10_ds_online_official.md)):
+
+| Metric | `mirror-pa-core` (`k=8 + ±1 + L2`) | `Pure-RAG@15` | Delta | Exact McNemar `p` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Non-Adversarial (Cat 1–4, N=1,540)** | **76.4%** | 65.9% | **+10.5 pp** | `5.30 × 10⁻²³` |
+| **Overall All (Cat 1–5, N=1,986)** | **78.4%** | 70.7% | **+7.7 pp** | `6.39 × 10⁻¹⁸` |
+| `single_hop` (N=841) | **87.4%** | 76.0% | **+11.4 pp** | `4.49 × 10⁻¹⁷` |
+| `multi_hop` (N=282) | **54.6%** | 37.2% | **+17.4 pp** | `8.41 × 10⁻⁸` |
+| `temporal` (N=321) | **77.3%** | 74.5% | +2.8 pp | `0.2110` |
+| `open_domain` (N=96) | **40.6%** | 33.3% | +7.3 pp | `0.0923` |
+| `adversarial` abstention (N=446) | 85.7% | **87.4%** | -1.8 pp | `0.2912` (n.s.) |
+
+- Wins on **9 / 10** conversations; total SQLite footprint **37.4 MB**; online recall latency **p50 38.9 ms / p95 69.2 ms**.
 
 ---
 

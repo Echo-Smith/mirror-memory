@@ -86,8 +86,14 @@ All 8 MCP tools (`memory_recall`, `memory_observe`, `memory_consolidate`, `memor
 
 ---
 
-## 4. Run Tests
+## 4. Run Tests & LoCoMo Benchmark
 
 ```bash
-PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
+PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 ```
+
+Full official LoCoMo benchmark (**10 conversations / 5,882 turns / 1,986 QAs**, zero tuning, same-budget vs `Pure-RAG@15`, `text-embedding-v4:1024` + `deepseek-v4.1-flash-1017-direct` — [report](./benchmarks/reports/locomo_full10_ds_online_official.md)):
+- **Non-Adversarial Judge Acc (N=1,540)**: **76.4%** vs 65.9% (**+10.5 pp**, McNemar `p = 5.30 × 10⁻²³`)
+- **Overall All QAs (N=1,986)**: **78.4%** vs 70.7% (**+7.7 pp**, McNemar `p = 6.39 × 10⁻¹⁸`)
+- **`multi_hop`**: **54.6%** vs 37.2% (**+17.4 pp**) · **`single_hop`**: **87.4%** vs 76.0% (**+11.4 pp**) · **`adversarial`**: 85.7% vs 87.4% (`p = 0.29`, n.s.)
+- **9/10** conversations won · **37.4 MB** total SQLite · **p95 69.2 ms** online recall.

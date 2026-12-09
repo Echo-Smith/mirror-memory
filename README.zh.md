@@ -55,8 +55,26 @@ PYTHONPATH=src python3 -m agent_memory.cli mcp-config --client opencode   # Open
 
 ```bash
 cd mirror-pa-core
-PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
+PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 ```
+
+---
+
+## 公开集实测结果（`mirror-pa-core` · 官方全量 LoCoMo）
+
+在官方全量 **10 段对话 / 5,882 轮 / 1,986 题 LoCoMo** 上，零测试集调参、同预算对照 `Pure-RAG@15`（完全一致的输入、`text-embedding-v4:1024` 与 `deepseek-v4.1-flash-1017-direct`，完整报告见 [`locomo_full10_ds_online_official.md`](./mirror-pa-core/benchmarks/reports/locomo_full10_ds_online_official.md)）：
+
+| 指标 | `mirror-pa-core` (`k=8 + ±1 + L2`) | `Pure-RAG@15` | 净增益 | 精确 McNemar `p` |
+| :--- | :---: | :---: | :---: | :---: |
+| **非对抗总分（Cat 1–4，N=1,540）** | **76.4%** | 65.9% | **+10.5 pp** | `5.30 × 10⁻²³` |
+| **全量总分（Cat 1–5，N=1,986）** | **78.4%** | 70.7% | **+7.7 pp** | `6.39 × 10⁻¹⁸` |
+| `single_hop`（N=841） | **87.4%** | 76.0% | **+11.4 pp** | `4.49 × 10⁻¹⁷` |
+| `multi_hop`（N=282） | **54.6%** | 37.2% | **+17.4 pp** | `8.41 × 10⁻⁸` |
+| `temporal`（N=321） | **77.3%** | 74.5% | +2.8 pp | `0.2110` |
+| `open_domain`（N=96） | **40.6%** | 33.3% | +7.3 pp | `0.0923` |
+| `adversarial` 拒答率（N=446） | 85.7% | **87.4%** | -1.8 pp | `0.2912` (不显著) |
+
+- **10 段独立对话中赢下 9 段**；全量 SQLite 体积仅 **37.4 MB**，在线检索延迟 **p50 38.9 ms / p95 69.2 ms**。
 
 ---
 
