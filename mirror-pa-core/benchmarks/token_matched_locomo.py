@@ -140,7 +140,7 @@ class CacheOnlyEmbedder:
                 self.hits += 1
             return vec
         if self._fallback is not None:
-            vecs = self._fallback.embed([text], text_type=text_type)
+            vecs = self._fallback.embed_batch([text], text_type=text_type)
             v = vecs[0] if vecs else []
             with self._lock:
                 self.api_calls += 1
@@ -166,12 +166,12 @@ class CacheOnlyEmbedder:
             else:
                 missing_idx.append(i)
         if missing_idx and self._fallback is not None:
-            bs = max(1, int(getattr(self._fallback.config, "batch_size", 10)))
+            bs = 10
             to_persist: list[tuple[str, str, list[float]]] = []
             for start in range(0, len(missing_idx), bs):
                 chunk_idxs = missing_idx[start : start + bs]
                 chunk_texts = [texts[i] for i in chunk_idxs]
-                vecs = self._fallback.embed(chunk_texts, text_type=text_type)
+                vecs = self._fallback.embed_batch(chunk_texts, text_type=text_type)
                 with self._lock:
                     self.api_calls += 1
                 for i, v in zip(chunk_idxs, vecs):
@@ -501,12 +501,11 @@ def main() -> None:
             emb_key = os.environ.get("DASHSCOPE_API_KEY") or os.environ.get("MEMORY_EMBEDDING_API_KEY") or llm_key
             fallback_emb = EmbeddingClient(
                 EmbeddingConfig(
-                    mode="dashscope",
+                    enabled=True,
                     base_url="https://dashscope.aliyuncs.com/api/v1",
                     api_key=emb_key,
                     model="text-embedding-v4",
                     dimensions=1024,
-                    batch_size=10,
                 )
             )
 
