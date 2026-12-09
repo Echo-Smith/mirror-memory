@@ -546,10 +546,14 @@ class LLMClient:
                 ensure_ascii=False,
             )
             try:
+                cons_extra = dict(getattr(self, "consolidation_extra_body", None) or {})
+                if os.environ.get("MEMORY_CONSOLIDATION_DISABLE_THINKING", "").strip().lower() in ("1", "true", "yes"):
+                    cons_extra.setdefault("enable_thinking", False)
                 out = self.chat_completion(
                     [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
                     max_tokens=1600,
                     temperature=0.1,
+                    extra_body=cons_extra or None,
                 )
                 m = re.search(r"\{.*\}", out, flags=re.S)
                 if not m:
@@ -747,6 +751,7 @@ class LLMClient:
         *,
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
+        extra_body: Optional[dict] = None,
     ) -> str:
         """Standard OpenAI-compatible chat completion helper (also supports custom_callable)."""
         if self.custom_callable is not None:
@@ -767,6 +772,8 @@ class LLMClient:
         }
         if max_tokens is not None:
             body_dict["max_tokens"] = int(max_tokens)
+        if extra_body:
+            body_dict.update(extra_body)
         payload = json.dumps(body_dict, ensure_ascii=False).encode("utf-8")
 
         last_err: Optional[Exception] = None

@@ -461,6 +461,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--include-full-context", action="store_true")
     parser.add_argument("--reconsolidate-v2", action="store_true", help="Run upgraded v2 high-density consolidator across all 10 dialogues (cached in tm-cache)")
+    parser.add_argument("--consolidation-no-think", action="store_true", help="Pass enable_thinking=False ONLY to offline consolidation (answering & judging stay default/fair)")
     parser.add_argument("--dry-run", action="store_true", help="Zero API calls: verify exact context char budgets & retrieval only")
     parser.add_argument("--tag", default="")
     args = parser.parse_args()
@@ -519,13 +520,17 @@ def main() -> None:
     v2_vault_dumps: dict[str, str] = {}
     if args.reconsolidate_v2:
         assert llm is not None
+        cons_llm = LLMClient(LLMConfig(mode="openai", base_url=llm_url, api_key=llm_key, model=llm_model, temperature=0.0))
+        if args.consolidation_no_think:
+            cons_llm.consolidation_extra_body = {"enable_thinking": False}  # type: ignore[attr-defined]
+        think_flag = 0 if args.consolidation_no_think else 1
         tm_cache_obj = BenchmarkCache(Path(args.tm_cache))
         try:
             uncached_convs = []
             for conv in convs:
                 if not selected_by_conv.get(conv.sample_id):
                     continue
-                vkey = f"vault_v2|{conv.sample_id}|llm={llm_model}|turns={len(conv.turns)}"
+                vkey = f"vault_v2|{conv.sample_id}|llm={llm_model}|think={think_flag}|turns={len(conv.turns)}"
                 hit = tm_cache_obj.get_vault(vkey)
                 if hit is not None:
                     v2_vault_dumps[conv.sample_id] = hit
@@ -533,7 +538,7 @@ def main() -> None:
                     uncached_convs.append((conv, vkey))
             if uncached_convs:
                 print(
-                    f"[TokenMatched] Running v2 high-density consolidation on {len(uncached_convs)}/10 dialogues across {args.workers} workers...",
+                    f"[TokenMatched] Running v2 high-density consolidation (think={think_flag}) on {len(uncached_convs)}/10 dialogues across {args.workers} workers...",
                     file=sys.stderr, flush=True,
                 )
                 t_c = time.perf_counter()
@@ -542,7 +547,7 @@ def main() -> None:
                     c_obj, vkey = pair
                     tc0 = time.perf_counter()
                     with tempfile.TemporaryDirectory(prefix=f"tm_v2_{c_obj.sample_id}_") as ctd:
-                        sp = MemoryComponent(Path(ctd) / c_obj.sample_id, namespace=c_obj.sample_id, profile="general", embedder=embedder, llm_client=llm)
+                        sp = MemoryComponent(Path(ctd) / c_obj.sample_id, namespace=c_obj.sample_id, profile="general", embedder=embedder, llm_client=cons_llm)
                         try:
                             for t in c_obj.turns:
                                 sp.observe(t.formatted, session_id=f"s{t.session_idx}", role="user", now=t.timestamp, chunk_id=t.dia_id)
@@ -773,6 +778,8 @@ def main() -> None:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "git_commit": _detect_git_commit(),
             "llm_model": llm_model,
+            "reconsolidate_v2": bool(args.reconsolidate_v2),
+            "consolidation_disable_thinking": bool(args.consolidation_no_think),
             "total_qas": total_qas,
             "seed": args.seed,
             "arms": arms,
