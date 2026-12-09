@@ -221,24 +221,39 @@ def rule_based_consolidate_episode(
         for p in ("戒", "改喝", "改为", "改用", "升级到", "不再", "搬去", "搬到", "搬回", "回到了", "换成", "stopped", "switched to", "migrated to", "moved back")
     )
 
+    new_vec = _ngram_counter(text)
     same_topic_active = [
         old for old in existing
         if old.status == "active"
         and old.track not in silent_tracks
-        and old.category != "transient_mood"
+        and old.category not in ("transient_mood", "hard_boundary")
         and old.subject == subject
         and (old.metadata or {}) == (ep.metadata or {})
         and topic_key
         and old.topic_key == topic_key
     ]
+    open_domain_clash = [
+        old for old in existing
+        if old.status == "active"
+        and old.track not in silent_tracks
+        and old.category not in ("transient_mood", "hard_boundary")
+        and old.subject == subject
+        and (old.metadata or {}) == (ep.metadata or {})
+        and old not in same_topic_active
+        and _has_polarity_conflict(old.content, text)
+        and _sparse_cosine(new_vec, _ngram_counter(old.content)) >= 0.40
+    ]
+    disputed_targets = [
+        old for old in same_topic_active
+        if (
+            any(p in text for p in ("说不清", "不确定", "好像又", "记不太清", "有点矛盾"))
+            or _has_polarity_conflict(old.content, text)
+        )
+    ] + open_domain_clash
     is_disputed = (
         not is_correction
         and not is_evolution
-        and bool(same_topic_active)
-        and (
-            any(p in text for p in ("说不清", "不确定", "好像又", "记不太清", "有点矛盾"))
-            or any(_has_polarity_conflict(old.content, text) for old in same_topic_active)
-        )
+        and bool(disputed_targets)
     )
 
     if is_correction and topic_key:
@@ -254,13 +269,12 @@ def rule_based_consolidate_episode(
             old.revision += 1
             produced.append(old)
     elif is_disputed:
-        for old in same_topic_active:
+        for old in disputed_targets:
             old.status = "disputed"
             old.revision += 1
             produced.append(old)
     else:
         # Evidence folding
-        new_vec = _ngram_counter(text)
         best_match: Optional[MemoryItem] = None
         best_sim = 0.0
         for old in existing:

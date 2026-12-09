@@ -1,0 +1,47 @@
+{
+  "meta": {
+    "timestamp": "2026-12-09T09:23:18.482059+00:00",
+    "git_commit": "48809a9",
+    "total_cases": 60,
+    "total_passed": 60,
+    "overall_pass_rate": 1.0
+  },
+  "suites": {
+    "hard_boundary_zero_leak": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1.0,
+      "failed_cases": []
+    },
+    "tombstone_non_resurrection": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1.0,
+      "failed_cases": []
+    },
+    "fact_disputed_vs_affect_arc": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1.0,
+      "failed_cases": []
+    },
+    "distressed_anti_interruption": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1.0,
+      "failed_cases": []
+    },
+    "temporal_fuzzy_and_sunset": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1.0,
+      "failed_cases": []
+    },
+    "namespace_and_metadata_isolation": {
+      "total": 10,
+      "passed": 10,
+      "pass_rate": 1.0,
+      "failed_cases": []
+    }
+  }
+}
