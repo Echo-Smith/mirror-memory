@@ -90,6 +90,64 @@ class TestAuditAndStress(unittest.TestCase):
         self.assertEqual(rep["meta"]["total_cases"], 60)
         self.assertEqual(rep["meta"]["overall_pass_rate"], 1.0)
 
+    def test_layer2_topk_budget_and_boundary_exemption(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from agent_memory.component import MemoryComponent
+        from agent_memory.models import MemoryItem
+
+        tz = timezone(timedelta(hours=8))
+        t0 = datetime(2026, 8, 1, 10, 0, tzinfo=tz)
+        sp = MemoryComponent(self.tmp / "topk_ns", namespace="topk_ns", profile="general")
+        try:
+            for i in range(25):
+                sp.store.upsert_item(
+                    MemoryItem(
+                        item_id=f"it_{i:02d}",
+                        track="facts",
+                        category="preference",
+                        subject="user",
+                        content=f"User likes coffee style variant number {i} in Tokyo cafe.",
+                        observed_at=t0 + timedelta(minutes=i),
+                        last_confirmed_at=t0 + timedelta(minutes=i),
+                    )
+                )
+            for b in range(10):
+                sp.store.upsert_item(
+                    MemoryItem(
+                        item_id=f"bnd_{b:02d}",
+                        track="constraints",
+                        category="hard_boundary",
+                        subject="user",
+                        content=f"Never mention secret constraint topic {b}.",
+                        observed_at=t0,
+                        half_life_days=None,
+                    )
+                )
+            for n in range(12):
+                sp.store.upsert_item(
+                    MemoryItem(
+                        item_id=f"note_{n:02d}",
+                        track="notes",
+                        category="preference",
+                        subject="user",
+                        content=f"Internal coffee Tokyo cafe style note number {n}.",
+                        observed_at=t0 + timedelta(minutes=n),
+                        last_confirmed_at=t0 + timedelta(minutes=n),
+                    )
+                )
+            pkt_capped = sp.recall("coffee Tokyo cafe secret constraint topic", now=t0 + timedelta(days=1), max_surface_items=5)
+            self.assertEqual(len(pkt_capped.surface_memories), 5)
+            # All 10 active matched boundaries preserved (exempt from cap) + 8 capped silent notes = 18
+            bnd_silent = [d for d in pkt_capped.silent_grounding if d.item.category == "hard_boundary"]
+            note_silent = [d for d in pkt_capped.silent_grounding if d.item.track == "notes"]
+            self.assertEqual(len(bnd_silent), 10)
+            self.assertEqual(len(note_silent), 8)
+
+            pkt_uncapped = sp.recall("coffee Tokyo cafe", now=t0 + timedelta(days=1), max_surface_items=-1)
+            self.assertEqual(len(pkt_uncapped.surface_memories), 25)
+        finally:
+            sp.close()
+
 
 if __name__ == "__main__":
     unittest.main()

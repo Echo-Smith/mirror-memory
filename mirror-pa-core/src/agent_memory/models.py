@@ -105,6 +105,7 @@ class GateDecision:
     relative_time_label: str
     checks: list[GateCheck]
     guidance: str
+    relevance_score: float = 0.0
 
 
 @dataclass

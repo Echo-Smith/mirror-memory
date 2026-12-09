@@ -39,6 +39,8 @@ class GatePolicy:
     expanded_top_k: int = 8
     neighbor_window: int = 1
     neighbor_anchor_limit: int = 4
+    max_surface_items: Optional[int] = 16
+    max_silent_notes: Optional[int] = 8
 
 
 @dataclass(frozen=True)

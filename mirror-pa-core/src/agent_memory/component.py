@@ -28,7 +28,7 @@ from .gate import evaluate_five_checks
 from .models import Episode, GateDecision, MemoryItem, RecallPacket
 from .profiles import MemoryProfile, PROFILES, resolve_profile
 from .providers import EmbeddingClient, EmbeddingConfig, LLMClient, LLMConfig, save_providers_config
-from .store import Embedder, MemoryStore, _ngram_counter, _sparse_cosine
+from .store import Embedder, MemoryStore, _ngram_counter, _sparse_cosine, explicit_keyword_match
 from .temporal import advance_item_temporal_state, ensure_tz, format_relative_time
 
 TZ_CN = timezone(timedelta(hours=8))
@@ -221,6 +221,7 @@ class MemoryComponent:
         *,
         now: Optional[datetime] = None,
         top_k: Optional[int] = None,
+        max_surface_items: Optional[int] = None,
         metadata_filter: Optional[dict[str, Any]] = None,
     ) -> RecallPacket:
         """Dual-channel hybrid recall + Five-Check Gate + dynamic relative time."""
@@ -352,12 +353,44 @@ class MemoryComponent:
                 boundary_query_sims=boundary_query_sims,
                 current_affect=current_affect,
             )
+            kw_bonus = 0.08 if (not filler_query and explicit_keyword_match(query, item.content)) else 0.0
+            ev_bonus = 0.05 if (set(item.evidence_chunks) & matched_chunk_ids) else 0.0
+            heat_bonus = 0.03 * min(1.0, max(0.0, item.heat_score))
+            decision.relevance_score = round(sim + kw_bonus + ev_bonus + heat_bonus, 4)
             if decision.disposition == "surface":
                 surface.append(decision)
             elif decision.disposition == "silent_grounding":
                 silent.append(decision)
             else:
                 suppressed.append(decision)
+
+        # Query-scoped Top-K budgeting on Layer 2 semantic items (boundaries NEVER truncated)
+        surface.sort(
+            key=lambda d: (d.relevance_score, d.item.heat_score, d.item.observed_at.isoformat()),
+            reverse=True,
+        )
+        eff_surface_cap = (
+            policy.max_surface_items
+            if max_surface_items is None
+            else (None if max_surface_items < 0 else max_surface_items)
+        )
+        if eff_surface_cap is not None and len(surface) > eff_surface_cap:
+            surface = surface[:eff_surface_cap]
+
+        if policy.max_silent_notes is not None:
+            silent_bounds = [
+                d for d in silent
+                if d.item.category == "hard_boundary" or d.item.track in boundary_tracks
+            ]
+            silent_notes = [
+                d for d in silent
+                if not (d.item.category == "hard_boundary" or d.item.track in boundary_tracks)
+            ]
+            silent_notes.sort(
+                key=lambda d: (d.relevance_score, d.item.heat_score, d.item.observed_at.isoformat()),
+                reverse=True,
+            )
+            silent = silent_bounds + silent_notes[: policy.max_silent_notes]
 
         # Render clean universal prompt block
         lines = [f"### 当前时钟：{ts.isoformat()} ({self.timezone_name}) | namespace={self.namespace} | profile={self.profile.name}"]
