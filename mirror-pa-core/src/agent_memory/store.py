@@ -871,11 +871,15 @@ class MemoryStore:
                 "target_hash": tr["target_hash"],
                 "forgotten_at": tr["forgotten_at"],
             }, ensure_ascii=False))
-        return "\n".join(lines) + ("\n" if lines else "")
+        safe_lines = [
+            ln.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+            for ln in lines
+        ]
+        return "\n".join(safe_lines) + ("\n" if safe_lines else "")
 
     def import_jsonl(self, payload: str) -> dict:
         eps_n = items_n = tombs_n = 0
-        for raw_line in payload.splitlines():
+        for raw_line in payload.replace("\r\n", "\n").split("\n"):
             s = raw_line.strip()
             if not s:
                 continue

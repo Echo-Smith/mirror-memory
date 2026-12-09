@@ -122,7 +122,7 @@ class TestSDKAndProfiles(unittest.TestCase):
         try:
             t0 = datetime(2026, 8, 1, 10, 0, tzinfo=TZ_CN)
             src = hub.space("source_ns", profile="general")
-            ep_keep = src.observe("我定居在杭州，平时习惯用 Python 写服务。", now=t0, metadata={"tag": "core"})
+            ep_keep = src.observe("我定居在杭州，平时习惯用 Python 写服务。\u2028保留段落\u2029", now=t0, metadata={"tag": "core"})
             ep_del = src.observe("我其实很讨厌吃香菜，绝对不要推荐香菜。", now=t0 + timedelta(minutes=2))
             src.consolidate(now=t0 + timedelta(hours=1))
 
