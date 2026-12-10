@@ -1,0 +1,324 @@
+{
+  "meta": {
+    "timestamp": "2026-12-10T08:48:07.920724+00:00",
+    "git_commit": "61a0cd0",
+    "llm_model": "qwen3.8-flash",
+    "consolidation_disable_thinking": true,
+    "total_qas": 101,
+    "seed": 42,
+    "arms": [
+      "rag_k15",
+      "pa_l1",
+      "l2_only_k15",
+      "pa_l2_k15",
+      "rag_k25",
+      "pa_l2_k40",
+      "rag_k45",
+      "rag_k15_l2_k40"
+    ],
+    "emb_hits": 175856,
+    "emb_misses": 0,
+    "qa_cache_hits": 801,
+    "errors": 5
+  },
+  "arms": {
+    "rag_k15": {
+      "count": 101,
+      "avg_chars": 13342.0,
+      "avg_pred_chars": 110.6,
+      "recall_p50_ms": 34.86,
+      "recall_p95_ms": 37.15,
+      "ans_p50_ms": 3544.9,
+      "ans_p95_ms": 12778.0,
+      "sess_any_hit": 0.9901,
+      "turn_any_hit": 0.9307,
+      "judge_acc": 0.8515,
+      "token_f1": 0.3482,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 1.0,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.6667,
+        "knowledge-update": 1.0,
+        "temporal-reasoning": 0.8889,
+        "multi-session": 0.6296
+      }
+    },
+    "pa_l1": {
+      "count": 101,
+      "avg_chars": 12361.6,
+      "avg_pred_chars": 100.9,
+      "recall_p50_ms": 11.1,
+      "recall_p95_ms": 14.39,
+      "ans_p50_ms": 3607.8,
+      "ans_p95_ms": 13358.6,
+      "sess_any_hit": 0.9901,
+      "turn_any_hit": 0.9307,
+      "judge_acc": 0.8218,
+      "token_f1": 0.3266,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 0.9286,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.6667,
+        "knowledge-update": 1.0,
+        "temporal-reasoning": 0.8519,
+        "multi-session": 0.5926
+      }
+    },
+    "l2_only_k15": {
+      "count": 101,
+      "avg_chars": 2065.5,
+      "avg_pred_chars": 80.7,
+      "recall_p50_ms": 30.25,
+      "recall_p95_ms": 40.39,
+      "ans_p50_ms": 3207.3,
+      "ans_p95_ms": 27230.3,
+      "sess_any_hit": 0.9901,
+      "turn_any_hit": 0.9307,
+      "judge_acc": 0.604,
+      "token_f1": 0.2699,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 0.9286,
+        "single-session-assistant": 0.0909,
+        "single-session-preference": 0.5,
+        "knowledge-update": 0.75,
+        "temporal-reasoning": 0.6667,
+        "multi-session": 0.5185
+      }
+    },
+    "pa_l2_k15": {
+      "count": 101,
+      "avg_chars": 14359.1,
+      "avg_pred_chars": 109.5,
+      "recall_p50_ms": 30.25,
+      "recall_p95_ms": 40.39,
+      "ans_p50_ms": 3757.8,
+      "ans_p95_ms": 25024.2,
+      "sess_any_hit": 0.9901,
+      "turn_any_hit": 0.9307,
+      "judge_acc": 0.8515,
+      "token_f1": 0.3345,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 1.0,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.5,
+        "knowledge-update": 0.875,
+        "temporal-reasoning": 0.9259,
+        "multi-session": 0.7037
+      }
+    },
+    "rag_k25": {
+      "count": 101,
+      "avg_chars": 22591.9,
+      "avg_pred_chars": 112.9,
+      "recall_p50_ms": 34.01,
+      "recall_p95_ms": 36.14,
+      "ans_p50_ms": 3653.5,
+      "ans_p95_ms": 19717.0,
+      "sess_any_hit": 1.0,
+      "turn_any_hit": 0.9406,
+      "judge_acc": 0.8614,
+      "token_f1": 0.3378,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 0.9286,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.6667,
+        "knowledge-update": 1.0,
+        "temporal-reasoning": 0.8148,
+        "multi-session": 0.7778
+      }
+    },
+    "pa_l2_k40": {
+      "count": 101,
+      "avg_chars": 15128.8,
+      "avg_pred_chars": 129.9,
+      "recall_p50_ms": 27.43,
+      "recall_p95_ms": 34.59,
+      "ans_p50_ms": 3764.7,
+      "ans_p95_ms": 47342.3,
+      "sess_any_hit": 0.9901,
+      "turn_any_hit": 0.9307,
+      "judge_acc": 0.9406,
+      "token_f1": 0.3137,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 1.0,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 1.0,
+        "knowledge-update": 1.0,
+        "temporal-reasoning": 1.0,
+        "multi-session": 0.7778
+      }
+    },
+    "rag_k45": {
+      "count": 101,
+      "avg_chars": 41823.5,
+      "avg_pred_chars": 130.7,
+      "recall_p50_ms": 34.01,
+      "recall_p95_ms": 36.02,
+      "ans_p50_ms": 4202.8,
+      "ans_p95_ms": 18325.6,
+      "sess_any_hit": 1.0,
+      "turn_any_hit": 0.9505,
+      "judge_acc": 0.9109,
+      "token_f1": 0.3138,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 1.0,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.8333,
+        "knowledge-update": 1.0,
+        "temporal-reasoning": 0.9259,
+        "multi-session": 0.7778
+      }
+    },
+    "rag_k15_l2_k40": {
+      "count": 101,
+      "avg_chars": 16179.1,
+      "avg_pred_chars": 134.4,
+      "recall_p50_ms": 62.23,
+      "recall_p95_ms": 73.61,
+      "ans_p50_ms": 3681.3,
+      "ans_p95_ms": 15495.8,
+      "sess_any_hit": 0.9901,
+      "turn_any_hit": 0.9307,
+      "judge_acc": 0.8713,
+      "token_f1": 0.3107,
+      "abstention_acc": 1.0,
+      "by_type": {
+        "single-session-user": 0.8571,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 1.0,
+        "knowledge-update": 0.9375,
+        "temporal-reasoning": 0.9259,
+        "multi-session": 0.7037
+      }
+    }
+  },
+  "paired_comparisons": {
+    "pa_l1_vs_rag_k15": {
+      "n": 101,
+      "qa_a_only": 1,
+      "qa_b_only": 4,
+      "qa_delta": -0.0297,
+      "qa_mcnemar_p": 0.375,
+      "boot_95ci": [
+        -0.0792,
+        0.0099
+      ],
+      "budget_note": "12.4k vs 13.3k chars (PA smaller)"
+    },
+    "pa_l2_k15_vs_rag_k15": {
+      "n": 101,
+      "qa_a_only": 5,
+      "qa_b_only": 5,
+      "qa_delta": 0.0,
+      "qa_mcnemar_p": 1.0,
+      "boot_95ci": [
+        -0.0594,
+        0.0594
+      ],
+      "budget_note": "14.4k vs 13.3k chars (PA larger)"
+    },
+    "pa_l2_k15_vs_rag_k25": {
+      "n": 101,
+      "qa_a_only": 4,
+      "qa_b_only": 5,
+      "qa_delta": -0.0099,
+      "qa_mcnemar_p": 1.0,
+      "boot_95ci": [
+        -0.0693,
+        0.0495
+      ],
+      "budget_note": "14.4k vs 22.6k chars (PA smaller)"
+    },
+    "pa_l2_k40_vs_rag_k25": {
+      "n": 101,
+      "qa_a_only": 9,
+      "qa_b_only": 1,
+      "qa_delta": 0.0792,
+      "qa_mcnemar_p": 0.021484375,
+      "boot_95ci": [
+        0.0198,
+        0.1386
+      ],
+      "budget_note": "15.1k vs 22.6k chars (PA smaller)"
+    },
+    "pa_l2_k40_vs_rag_k45": {
+      "n": 101,
+      "qa_a_only": 5,
+      "qa_b_only": 2,
+      "qa_delta": 0.0297,
+      "qa_mcnemar_p": 0.453125,
+      "boot_95ci": [
+        -0.0198,
+        0.0792
+      ],
+      "budget_note": "15.1k vs 41.8k chars (PA smaller)"
+    },
+    "pa_l2_k15_vs_pa_l1": {
+      "n": 101,
+      "qa_a_only": 7,
+      "qa_b_only": 4,
+      "qa_delta": 0.0297,
+      "qa_mcnemar_p": 0.548828125,
+      "boot_95ci": [
+        -0.0297,
+        0.099
+      ],
+      "budget_note": "Bounded L2@15 vs L1 Only"
+    },
+    "pa_l2_k40_vs_pa_l1": {
+      "n": 101,
+      "qa_a_only": 12,
+      "qa_b_only": 0,
+      "qa_delta": 0.1188,
+      "qa_mcnemar_p": 0.00048828125,
+      "boot_95ci": [
+        0.0594,
+        0.1881
+      ],
+      "budget_note": "Bounded L2@40 vs L1 Only"
+    },
+    "rag_k15_l2_k40_vs_rag_k15": {
+      "n": 101,
+      "qa_a_only": 8,
+      "qa_b_only": 6,
+      "qa_delta": 0.0198,
+      "qa_mcnemar_p": 0.79052734375,
+      "boot_95ci": [
+        -0.0495,
+        0.0891
+      ],
+      "budget_note": "16.2k vs 13.3k chars (2x2: +L2@40 on Pure-RAG)"
+    },
+    "rag_k15_l2_k40_vs_rag_k25": {
+      "n": 101,
+      "qa_a_only": 7,
+      "qa_b_only": 6,
+      "qa_delta": 0.0099,
+      "qa_mcnemar_p": 1.0,
+      "boot_95ci": [
+        -0.0594,
+        0.0792
+      ],
+      "budget_note": "16.2k vs 22.6k chars (PA smaller)"
+    },
+    "pa_l2_k40_vs_rag_k15_l2_k40": {
+      "n": 101,
+      "qa_a_only": 7,
+      "qa_b_only": 0,
+      "qa_delta": 0.0693,
+      "qa_mcnemar_p": 0.015625,
+      "boot_95ci": [
+        0.0198,
+        0.1188
+      ],
+      "budget_note": "15.1k vs 16.2k chars (2x2: PA-L1 vs RAG-L1 w/ L2@40)"
+    }
+  }
+}
