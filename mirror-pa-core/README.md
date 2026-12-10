@@ -86,18 +86,18 @@ All 8 MCP tools (`memory_recall`, `memory_observe`, `memory_consolidate`, `memor
 
 ---
 
-## 4. Run Tests & LoCoMo Benchmark
+## 4. Run Tests & v2.1 Character-Budget-Matched Benchmarks
 
 ```bash
 PYTHONPATH=src:. python3 -W error -m unittest discover -s tests -v
 ```
 
-Full 3-tier official LoCoMo ablation (**10 conversations / 5,882 turns / 1,986 QAs**, zero tuning, same-budget vs `Pure-RAG@15`, `text-embedding-v4:1024` + `deepseek-v4.1-flash-1017-direct` — [L1+L2 report](./benchmarks/reports/locomo_full10_ds_online_official.md) · [L1-only report](./benchmarks/reports/locomo_full10_ds_none_ablation.md)):
-- **Non-Adversarial (N=1,540)**: `Pure-RAG@15` 65.9% → `PA-L1 Only` 66.8% → **`PA Full (L1+L2)` 76.4%** (**+9.6 pp** from L2, `p = 3.26 × 10⁻²²`; **+10.5 pp** total, `p = 5.30 × 10⁻²³`)
-- **Overall All (N=1,986)**: `Pure-RAG@15` 70.7% → `PA-L1 Only` 71.6% → **`PA Full (L1+L2)` 78.4%** (**+7.7 pp**, `p = 6.39 × 10⁻¹⁸`)
-- **`single_hop`**: 76.0% → 80.1% (`p = 0.0013`) → **87.4%** (**+11.4 pp**) · **`multi_hop`**: 37.2% → 33.7% → **54.6%** (**+20.9 pp** from L2, `p = 4.63 × 10⁻¹¹`) · **`adversarial`**: 87.4% / **88.1%** / 85.7% (n.s.)
-- **9/10** conversations won · **37.4 MB** total SQLite · **p95 69.2 ms** online recall.
+> **Note:** Earlier archived v1 reports (`locomo_full10_ds_*` / `longmemeval_strat100_emb_*`) rendered uncapped Layer 2 profiles (~35.8k vs ~3.0k chars). Use the v2.1 character-budget-matched reports below (`qwen3.8-flash` + `text-embedding-v4:1024`):
 
-Stratified **LongMemEval-S** 3-tier ablation (**101 QAs / 49,792 turns**, `seed=42`, zero tuning — [L1+L2](./benchmarks/reports/longmemeval_strat100_emb_online.md) · [L1-only](./benchmarks/reports/longmemeval_strat100_emb_none.md)):
-- **Layer 2 Consolidation Gain (`L2 vs L1`)**: **+9.5 pp** non-abs (`72.6% → 82.1%`, `p = 0.012`), **+8.9 pp** overall (`74.3% → 83.2%`, `p = 0.012`)
-- **Overall vs `Pure-RAG@15`**: **83.2%** vs 82.2% using **25% fewer chunks** (`11.15` vs `14.93`); **100.0%** on `knowledge-update`, `single-session-user`, `single-session-assistant`, and `abstention`; **88.9%** on `temporal-reasoning`.
+- **LoCoMo (301 stratified non-adv QAs across all 10 dialogues, `errors=0`, [report](./benchmarks/reports/token_matched_locomo_qwen3.8_v2_1_factorial_strat300.md))**:
+  - `PA-L2@15` (5.1k chars): **72.1%** Judge Acc (`Token F1 = 0.526`) vs `Pure-RAG@30` (5.7k, 67.8%, `F1 = 0.572`) and `Pure-RAG@45` (8.4k, 70.1%, `F1 = 0.576`).
+  - `PA-L2@40` (8.5k chars): **73.4%** Judge Acc (`Token F1 = 0.535`) vs `Pure-RAG@45` (8.4k, 70.1%, **+3.3 pp**, `7W/1L/2T`, dialogue cluster 95% CI `[+1.0, +5.9] pp`) and `Pure-RAG@75` (13.6k, 72.8%, `F1 = 0.598`). Note that surface Token F1 diverges in the opposite direction on LoCoMo.
+- **LongMemEval-S (101 stratified QAs / 49,792 turns, [report](./benchmarks/reports/token_matched_lme_qwen3.8_v2_1_lme100.md))**:
+  - `PA-L2@40` (15.1k chars, `0 errors`): **94.1%** Judge Acc (`Token F1 = 0.314`) vs `Pure-RAG@25` (22.6k, 86.1%, 2 API errors; raw `p=0.0215`, error-excluded `p=0.0391`, worst-case ceiling `88.1%` / `p=0.1094`) and `Pure-RAG@45` (41.8k, 91.1%, 1 error, ceiling `92.1%`).
+  - 4-cell contrast: `PA-L2@40` (94.1%) vs `RAG@15+L2@40` (87.1%, both `0 errors`) = **+6.9 pp** (`7:0`, `p=0.0156`; DiD **+9.9 pp**, 95% CI `[+4.0, +17.8] pp`).
+- **Deterministic Zero-API Guardrail Stress Suite**: **60/60 (100.0%)** ([report](./benchmarks/reports/safety_affect_stress_60.md)).
