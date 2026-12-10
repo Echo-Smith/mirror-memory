@@ -460,6 +460,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--include-full-context", action="store_true")
+    parser.add_argument("--include-factorial", action="store_true", help="Add 2x2 factorial arms (rag_k15_l2_k15, rag_k15_l2_k40) to isolate L1 vs L2")
     parser.add_argument("--reconsolidate-v2", action="store_true", help="Run upgraded v2 high-density consolidator across all 10 dialogues (cached in tm-cache)")
     parser.add_argument("--consolidation-no-think", action="store_true", help="Pass enable_thinking=False ONLY to offline consolidation (answering & judging stay default/fair)")
     parser.add_argument("--dry-run", action="store_true", help="Zero API calls: verify exact context char budgets & retrieval only")
@@ -478,6 +479,8 @@ def main() -> None:
         "pa_l2_uncapped",
         "rag_k125",
     ]
+    if args.include_factorial:
+        arms.extend(["rag_k15_l2_k15", "rag_k15_l2_k40"])
     if args.include_full_context:
         arms.append("full_context")
 
@@ -603,10 +606,12 @@ def main() -> None:
                 now_ts = conv.eval_now
                 for qa in qas:
                     # RAG arms (each matched to >= corresponding PA arm's exact char budget)
+                    rag_ctx_map: dict[str, tuple[str, float]] = {}
                     for arm_name, rk in [("rag_k15", 15), ("rag_k30", 30), ("rag_k45", 45), ("rag_k75", 75), ("rag_k125", 125)]:
                         t0 = time.perf_counter()
                         _, ctx = rag.search(qa.question, top_k=rk)
                         ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                        rag_ctx_map[arm_name] = (ctx, ms)
                         contexts[arm_name].append({"sample_id": conv.sample_id, "qa": qa, "context": ctx, "recall_ms": ms})
 
                     # PA-L1 Only (uses profile default top_k/neighbor policy — zero benchmark override)
@@ -633,6 +638,13 @@ def main() -> None:
                     pkt_un = pa_full.recall(qa.question, now=now_ts, max_surface_items=-1)
                     ms_un = round((time.perf_counter() - t0) * 1000.0, 2)
                     contexts["pa_l2_uncapped"].append({"sample_id": conv.sample_id, "qa": qa, "context": pkt_un.rendered_context, "recall_ms": ms_un})
+
+                    if args.include_factorial:
+                        rag15_ctx, rag15_ms = rag_ctx_map["rag_k15"]
+                        ctx_r15_l15 = _strip_raw_section(pkt_15.rendered_context) + "\n\n" + rag15_ctx
+                        ctx_r15_l40 = _strip_raw_section(pkt_40.rendered_context) + "\n\n" + rag15_ctx
+                        contexts["rag_k15_l2_k15"].append({"sample_id": conv.sample_id, "qa": qa, "context": ctx_r15_l15, "recall_ms": round(rag15_ms + ms_15, 2)})
+                        contexts["rag_k15_l2_k40"].append({"sample_id": conv.sample_id, "qa": qa, "context": ctx_r15_l40, "recall_ms": round(rag15_ms + ms_40, 2)})
 
                     if args.include_full_context:
                         contexts["full_context"].append({"sample_id": conv.sample_id, "qa": qa, "context": full_ctx, "recall_ms": 0.0})
@@ -769,6 +781,15 @@ def main() -> None:
         ("pa_l2_k40_vs_pa_l1", "pa_l2_k40", "pa_l1", "Bounded L2@40 vs L1 Only"),
         ("pa_l2_k15_vs_pa_l2_uncapped", "pa_l2_k15", "pa_l2_uncapped", "Bounded L2@15 vs Uncapped L2"),
     ]
+    if args.include_factorial:
+        pairs_spec.extend([
+            ("rag_k15_l2_k15_vs_rag_k15", "rag_k15_l2_k15", "rag_k15", _pair_note("rag_k15_l2_k15", "rag_k15", "2x2: +L2@15 on Pure-RAG")),
+            ("rag_k15_l2_k40_vs_rag_k15", "rag_k15_l2_k40", "rag_k15", _pair_note("rag_k15_l2_k40", "rag_k15", "2x2: +L2@40 on Pure-RAG")),
+            ("rag_k15_l2_k15_vs_rag_k30", "rag_k15_l2_k15", "rag_k30", _pair_note("rag_k15_l2_k15", "rag_k30")),
+            ("rag_k15_l2_k40_vs_rag_k45", "rag_k15_l2_k40", "rag_k45", _pair_note("rag_k15_l2_k40", "rag_k45")),
+            ("pa_l2_k15_vs_rag_k15_l2_k15", "pa_l2_k15", "rag_k15_l2_k15", _pair_note("pa_l2_k15", "rag_k15_l2_k15", "2x2: PA-L1 vs RAG-L1 w/ L2@15")),
+            ("pa_l2_k40_vs_rag_k15_l2_k40", "pa_l2_k40", "rag_k15_l2_k40", _pair_note("pa_l2_k40", "rag_k15_l2_k40", "2x2: PA-L1 vs RAG-L1 w/ L2@40")),
+        ])
     if args.include_full_context:
         pairs_spec.extend([
             ("pa_l2_k15_vs_full_context", "pa_l2_k15", "full_context", _pair_note("pa_l2_k15", "full_context")),

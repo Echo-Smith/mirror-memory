@@ -462,7 +462,9 @@ class MemoryComponent:
                     role_tag = " [助手历史回复]" if ex.get("role") == "assistant" else ""
                     nb_tag = f" [邻接上下文<-{ex['anchor_chunk_id']}]" if ex.get("is_neighbor") else ""
                     stale_tag = " [历史已更新]" if (ex["chunk_id"] in superseded_chunks and ex["chunk_id"] not in active_chunks) else ""
-                    lines.append(f"- [{ev_date}] ({ex['chunk_id']}{role_tag}{nb_tag}{stale_tag}) {ex['raw_dialogue']}")
+                    raw_txt = str(ex.get("raw_dialogue") or "")
+                    snippet = raw_txt if len(raw_txt) <= 1800 else (raw_txt[:1800] + "...")
+                    lines.append(f"- [{ev_date}] ({ex['chunk_id']}{role_tag}{nb_tag}{stale_tag}) {snippet}")
 
         return RecallPacket(
             namespace=self.namespace,
